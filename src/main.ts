@@ -1,0 +1,906 @@
+import './style.css';
+import { AudioManager } from './game/audio';
+import { MODE_LABELS } from './game/constants';
+import { GameEngine } from './game/engine';
+import { getTopNineScores, saveHighScore } from './game/highScores';
+import { PLAYABLE_MAPS } from './game/maps';
+import { GameRenderer, loadSpriteAssets } from './game/renderer';
+import {
+  GameMode,
+  type GameOverSummary,
+  type GameSettings,
+  type SceneName,
+  type WarRoomState,
+} from './game/types';
+import { normalizeWarText } from './game/warRoom';
+import { VirtualKeyboard, type VirtualKeyboardLayout } from './ui/virtualKeyboard';
+
+const SETTINGS_KEY = 'you-will-type:settings:v1';
+
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(pointer: coarse)').matches ||
+    navigator.maxTouchPoints > 0 ||
+    'ontouchstart' in window
+  );
+}
+
+function loadSettings(): GameSettings {
+  const defaults: GameSettings = {
+    sfxEnabled: true,
+    musicEnabled: true,
+    snakesMoveOnTypo: true,
+    retroGrain: true,
+    keyboardMode: 'auto',
+    splitKeyboard: false,
+    selectedMapId: PLAYABLE_MAPS[0].id,
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return { ...defaults, ...parsed };
+  } catch {
+    return defaults;
+  }
+}
+
+function persistSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function renderKeycapLogo(container: HTMLElement, words: string[]): void {
+  container.innerHTML = '';
+  let idx = 0;
+  for (const word of words) {
+    const wordEl = document.createElement('span');
+    wordEl.className = 'keycap-word';
+    for (const ch of word) {
+      const tile = document.createElement('span');
+      tile.className = 'keycap-tile';
+      tile.textContent = ch.toUpperCase();
+      tile.style.animationDelay = `${((idx * 0.13) % 0.9).toFixed(2)}s`;
+      wordEl.appendChild(tile);
+      idx++;
+    }
+    container.appendChild(wordEl);
+  }
+}
+
+class YouWillTypeApp {
+  private settings: GameSettings = loadSettings();
+  private audio = new AudioManager();
+  private engine: GameEngine;
+  private renderer: GameRenderer | null = null;
+  private vkb: VirtualKeyboard;
+
+  private scene: SceneName = 'intro';
+  private introTimerIds: number[] = [];
+  private readyTimerIds: number[] = [];
+  private hudBounceTimer: number | null = null;
+  private lastGameOver: GameOverSummary | null = null;
+  private nickValue = '';
+
+  // DOM Elements
+  private appEl = document.getElementById('app')!;
+  private stageWrap = document.getElementById('stage-wrap')!;
+  private canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+
+  private brandPill = document.getElementById('brand-pill')!;
+  private progressStrip = document.getElementById('game-progress-strip')!;
+  private modeBadge = document.getElementById('mode-badge')!;
+  private mapBadge = document.getElementById('map-badge')!;
+  private cityPips = Array.from(document.querySelectorAll<HTMLElement>('.city-pip'));
+
+  private btnToggleKb = document.getElementById('btn-toggle-kb')!;
+  private btnToggleSfx = document.getElementById('btn-toggle-sfx')!;
+  private btnToggleMusic = document.getElementById('btn-toggle-music')!;
+  private btnBackMenu = document.getElementById('btn-back-menu')!;
+  private btnFullscreen = document.getElementById('btn-fullscreen')!;
+
+  private sceneIntro = document.getElementById('scene-intro')!;
+  private introSplashes = document.getElementById('intro-splashes')!;
+  private splashP1x = document.getElementById('splash-p1x')!;
+  private splashAseprite = document.getElementById('splash-aseprite')!;
+  private splashTech = document.getElementById('splash-tech')!;
+  private introCredits = document.getElementById('intro-credits')!;
+  private btnIntroMenu = document.getElementById('btn-intro-menu')!;
+  private btnIntroSkip = document.getElementById('btn-intro-skip')!;
+
+  private sceneMenu = document.getElementById('scene-menu')!;
+  private highscoresList = document.getElementById('highscores-list')!;
+  private btnMenuPlay = document.getElementById('btn-menu-play')!;
+  private btnMenuCredits = document.getElementById('btn-menu-credits')!;
+
+  private sceneBriefing = document.getElementById('scene-briefing')!;
+  private mapSelector = document.getElementById('map-selector')!;
+  private btnToggleStalk = document.getElementById('btn-toggle-stalk')!;
+  private btnBriefingBack = document.getElementById('btn-briefing-back')!;
+  private btnBriefingStart = document.getElementById('btn-briefing-start')!;
+
+  private sceneReady = document.getElementById('scene-ready')!;
+  private readyLogo = document.getElementById('ready-logo')!;
+
+  private warModal = document.getElementById('war-room-modal')!;
+  private warPlayerHp = document.getElementById('war-player-hp')!;
+  private warSnakeHp = document.getElementById('war-snake-hp')!;
+  private warWords = document.getElementById('war-words')!;
+  private warInput = document.getElementById('war-input') as HTMLInputElement;
+  private warMessage = document.getElementById('war-message')!;
+  private btnWarSubmit = document.getElementById('btn-war-submit')!;
+
+  private sceneGameOver = document.getElementById('scene-gameover')!;
+  private goWinWrap = document.getElementById('gameover-win')!;
+  private goLoseWrap = document.getElementById('gameover-lose')!;
+  private goShrooms = document.getElementById('go-shrooms')!;
+  private goScore = document.getElementById('go-score')!;
+  private goSpeed = document.getElementById('go-speed')!;
+  private goNickInput = document.getElementById('go-nick-input') as HTMLInputElement;
+  private btnGoSave = document.getElementById('btn-go-save')!;
+  private btnGoRetry = document.getElementById('btn-go-retry')!;
+
+  private gameHud = document.getElementById('game-hud')!;
+  private hudScoreVal = document.getElementById('hud-score-val')!;
+  private hudLastVal = document.getElementById('hud-last-val')!;
+  private hudSpeedVal = document.getElementById('hud-speed-val')!;
+  private hudBestVal = document.getElementById('hud-best-val')!;
+  private hudShroomsVal = document.getElementById('hud-shrooms-val')!;
+  private hudFailsVal = document.getElementById('hud-fails-val')!;
+  private hudBounceCards = Array.from(document.querySelectorAll<HTMLElement>('[data-hud-bounce]'));
+
+  private vkbDock = document.getElementById('virtual-keyboard-dock')!;
+
+  constructor() {
+    this.audio.setSfxEnabled(this.settings.sfxEnabled);
+    this.audio.setMusicEnabled(this.settings.musicEnabled);
+
+    this.engine = new GameEngine({
+      snakesMoveOnTypo: this.settings.snakesMoveOnTypo,
+      callbacks: {
+        onSfx: (name) => this.audio.playSfx(name),
+        onGuiPress: () => this.triggerHudBounce(),
+        onWarRoomChange: (state) => this.syncWarRoomUI(state),
+        onGameOver: (summary) => this.enterGameOver(summary),
+        onModeChange: () => this.syncVirtualKeyboardVisibility(),
+      },
+    });
+
+    this.vkb = new VirtualKeyboard(this.vkbDock, {
+      onChar: (ch) => this.handleVirtualChar(ch),
+      onBackspace: () => this.handleVirtualBackspace(),
+      onSpace: () => this.handleVirtualSpace(),
+      onEnter: () => this.handleVirtualEnter(),
+      onToggleSplit: (split) => {
+        this.settings.splitKeyboard = split;
+        persistSettings(this.settings);
+      },
+    });
+    this.vkb.setSplit(this.settings.splitKeyboard);
+
+    renderKeycapLogo(document.getElementById('menu-logo')!, ['YOU', 'WILL', 'TYPE']);
+    renderKeycapLogo(document.getElementById('gameover-logo')!, ['YOU', 'WILL', 'TYPE']);
+
+    this.bindUIEvents();
+    this.renderMapSelector();
+    this.syncToolbarButtons();
+    this.syncVirtualKeyboardVisibility();
+  }
+
+  public async init(): Promise<void> {
+    const assets = await loadSpriteAssets();
+    this.renderer = new GameRenderer(this.canvas, assets);
+    this.renderer.retroGrain = this.settings.retroGrain;
+
+    const resizeNow = () => {
+      const rect = this.stageWrap.getBoundingClientRect();
+      this.renderer?.resize(rect.width, rect.height);
+    };
+    resizeNow();
+
+    const ro = new ResizeObserver(() => resizeNow());
+    ro.observe(this.stageWrap);
+    window.addEventListener('resize', resizeNow);
+
+    // Wait briefly for custom pixel font if available
+    if (document.fonts && document.fonts.ready) {
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 400))]);
+    }
+
+    this.enterIntro();
+    this.startLoop();
+  }
+
+  private startLoop(): void {
+    let prev = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min((now - prev) / 1000, 0.1);
+      prev = now;
+
+      if (this.scene === 'game') {
+        this.engine.update(dt);
+        this.syncHudValues();
+      }
+
+      this.renderer?.render(this.scene, this.engine, now / 1000, dt);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  private shouldShowVirtualKeyboard(): boolean {
+    if (this.scene === 'game') {
+      if (this.settings.keyboardMode === 'on') return true;
+      if (this.settings.keyboardMode === 'off') return false;
+      return detectTouchDevice();
+    }
+    if (this.scene === 'gameover' && this.lastGameOver?.win) {
+      if (this.settings.keyboardMode === 'on') return true;
+      if (this.settings.keyboardMode === 'off') return false;
+      return detectTouchDevice();
+    }
+    return false;
+  }
+
+  private getTargetKeyboardLayout(): VirtualKeyboardLayout {
+    if (this.scene === 'gameover' && this.lastGameOver?.win) {
+      return 'nick';
+    }
+    if (this.engine.atWar) {
+      return 'war';
+    }
+    if (this.engine.gameMode === GameMode.NUMBERS) {
+      return 'numbers';
+    }
+    if (this.engine.gameMode === GameMode.HARDCODE) {
+      return 'hardcode';
+    }
+    return 'letters';
+  }
+
+  private syncVirtualKeyboardVisibility(): void {
+    const show = this.shouldShowVirtualKeyboard();
+    if (show) {
+      this.vkb.setLayout(this.getTargetKeyboardLayout());
+    }
+    this.vkb.setVisible(show);
+    this.appEl.classList.toggle('kb-hidden', !show);
+
+    // When virtual keyboard is shown on tablets, prevent OS soft keyboard from popping over our game keyboard
+    this.warInput.readOnly = show;
+    this.goNickInput.readOnly = show;
+
+    requestAnimationFrame(() => {
+      const rect = this.stageWrap.getBoundingClientRect();
+      this.renderer?.resize(rect.width, rect.height);
+    });
+  }
+
+  private syncToolbarButtons(): void {
+    const kbLabel =
+      this.settings.keyboardMode === 'auto'
+        ? 'KB: AUTO'
+        : this.settings.keyboardMode === 'on'
+          ? 'KB: ON'
+          : 'KB: OFF';
+    this.btnToggleKb.textContent = kbLabel;
+    this.btnToggleKb.classList.toggle('active', this.settings.keyboardMode !== 'off');
+
+    this.btnToggleSfx.textContent = this.settings.sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+    this.btnToggleSfx.classList.toggle('active', this.settings.sfxEnabled);
+
+    this.btnToggleMusic.textContent = this.settings.musicEnabled ? 'BGM: ON' : 'BGM: OFF';
+    this.btnToggleMusic.classList.toggle('active', this.settings.musicEnabled);
+
+    this.btnToggleStalk.textContent = this.settings.snakesMoveOnTypo
+      ? 'MOVE ON TYPO: ON'
+      : 'MOVE ON TYPO: OFF';
+    this.btnToggleStalk.classList.toggle('active', this.settings.snakesMoveOnTypo);
+  }
+
+  private renderMapSelector(): void {
+    this.mapSelector.innerHTML = '';
+    for (const map of PLAYABLE_MAPS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'option-pill' + (map.id === this.settings.selectedMapId ? ' active' : '');
+      btn.textContent = map.name;
+      btn.title = map.subtitle;
+      btn.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.playSfx('enter');
+        this.settings.selectedMapId = map.id;
+        persistSettings(this.settings);
+        this.renderMapSelector();
+      });
+      this.mapSelector.appendChild(btn);
+    }
+  }
+
+  private clearTimers(ids: number[]): void {
+    for (const id of ids) {
+      window.clearTimeout(id);
+    }
+    ids.length = 0;
+  }
+
+  private hideAllScenes(): void {
+    this.sceneIntro.classList.add('hidden');
+    this.sceneMenu.classList.add('hidden');
+    this.sceneBriefing.classList.add('hidden');
+    this.sceneReady.classList.add('hidden');
+    this.sceneGameOver.classList.add('hidden');
+    this.warModal.classList.add('hidden');
+    this.gameHud.classList.add('hidden');
+    this.progressStrip.classList.add('hidden');
+    this.btnBackMenu.classList.add('hidden');
+    this.brandPill.classList.remove('hidden');
+  }
+
+  /* ===================== SCENE TRANSITIONS ===================== */
+
+  private enterIntro(): void {
+    this.clearTimers(this.introTimerIds);
+    this.clearTimers(this.readyTimerIds);
+    this.scene = 'intro';
+    this.hideAllScenes();
+    this.sceneIntro.classList.remove('hidden', 'showing-credits');
+    this.introSplashes.classList.remove('hidden');
+    this.introCredits.classList.add('hidden');
+
+    this.splashP1x.classList.remove('visible');
+    this.splashAseprite.classList.remove('visible');
+    this.splashTech.classList.remove('visible');
+
+    this.audio.playMusic('intro');
+    this.syncVirtualKeyboardVisibility();
+
+    // Exact 6s intro sequence from intro.tscn
+    this.introTimerIds.push(
+      window.setTimeout(() => this.splashP1x.classList.add('visible'), 120),
+      window.setTimeout(() => this.splashP1x.classList.remove('visible'), 1250),
+      window.setTimeout(() => this.splashAseprite.classList.add('visible'), 1600),
+      window.setTimeout(() => this.splashAseprite.classList.remove('visible'), 2700),
+      window.setTimeout(() => this.splashTech.classList.add('visible'), 3050),
+      window.setTimeout(() => this.splashTech.classList.remove('visible'), 4250),
+      window.setTimeout(() => {
+        this.introSplashes.classList.add('hidden');
+        this.sceneIntro.classList.add('showing-credits');
+        this.introCredits.classList.remove('hidden');
+      }, 4650),
+    );
+  }
+
+  private enterMenu(playIntroSfx = true): void {
+    this.clearTimers(this.introTimerIds);
+    this.clearTimers(this.readyTimerIds);
+    this.scene = 'menu';
+    this.hideAllScenes();
+    this.sceneMenu.classList.remove('hidden');
+    this.renderer?.setMenuCameraStage('menu');
+
+    this.renderHighScores();
+    this.audio.playMusic('menu');
+    if (playIntroSfx) {
+      this.audio.playSfx('intro');
+    }
+    this.syncVirtualKeyboardVisibility();
+  }
+
+  private renderHighScores(): void {
+    const scores = getTopNineScores();
+    this.highscoresList.innerHTML = '';
+    scores.forEach((entry, idx) => {
+      const li = document.createElement('li');
+      const rank = document.createElement('span');
+      rank.className = 'hs-rank';
+      rank.textContent = `${idx + 1}.`;
+      const nick = document.createElement('span');
+      nick.className = 'hs-nick';
+      nick.textContent = entry.nick;
+      const score = document.createElement('span');
+      score.className = 'hs-score';
+      score.textContent = String(entry.score);
+      li.append(rank, nick, score);
+      this.highscoresList.appendChild(li);
+    });
+  }
+
+  private enterBriefing(): void {
+    this.scene = 'briefing';
+    this.audio.playSfx('enter');
+    this.hideAllScenes();
+    this.sceneBriefing.classList.remove('hidden');
+    this.renderer?.setMenuCameraStage('briefing');
+    this.renderMapSelector();
+    this.syncToolbarButtons();
+    this.syncVirtualKeyboardVisibility();
+  }
+
+  private enterReadyCountdown(): void {
+    this.clearTimers(this.readyTimerIds);
+    this.scene = 'ready';
+    this.audio.playSfx('enter');
+    this.hideAllScenes();
+    this.sceneReady.classList.remove('hidden');
+    this.renderer?.setMenuCameraStage('ready');
+
+    // Matches menu.tscn anims/start: R E A D Y followed by ., ., .
+    renderKeycapLogo(this.readyLogo, ['READY...']);
+    const tiles = Array.from(this.readyLogo.querySelectorAll<HTMLElement>('.keycap-tile'));
+    // Hide the 3 dots initially
+    for (let i = 5; i < tiles.length; i++) {
+      tiles[i].style.visibility = 'hidden';
+    }
+
+    this.readyTimerIds.push(
+      window.setTimeout(() => {
+        if (tiles[5]) tiles[5].style.visibility = 'visible';
+        this.audio.playSfx('jump');
+      }, 360),
+      window.setTimeout(() => {
+        if (tiles[6]) tiles[6].style.visibility = 'visible';
+        this.audio.playSfx('jump');
+      }, 720),
+      window.setTimeout(() => {
+        if (tiles[7]) tiles[7].style.visibility = 'visible';
+        this.audio.playSfx('jump');
+      }, 1080),
+      window.setTimeout(() => {
+        this.enterGame();
+      }, 1420),
+    );
+  }
+
+  private enterGame(): void {
+    this.clearTimers(this.readyTimerIds);
+    this.scene = 'game';
+    this.hideAllScenes();
+    this.brandPill.classList.add('hidden');
+    this.progressStrip.classList.remove('hidden');
+    this.btnBackMenu.classList.remove('hidden');
+    this.gameHud.classList.remove('hidden');
+
+    this.engine.snakesMoveOnTypo = this.settings.snakesMoveOnTypo;
+    this.engine.startNewGame(this.settings.selectedMapId);
+    this.mapBadge.textContent = this.engine.currentMap.name;
+
+    this.audio.playMusic('game');
+    this.syncHudValues();
+    this.syncVirtualKeyboardVisibility();
+  }
+
+  private enterGameOver(summary: GameOverSummary): void {
+    this.lastGameOver = summary;
+    this.scene = 'gameover';
+    this.hideAllScenes();
+    this.sceneGameOver.classList.remove('hidden');
+    this.audio.playMusic('end');
+
+    if (summary.win) {
+      this.goWinWrap.classList.remove('hidden');
+      this.goLoseWrap.classList.add('hidden');
+      this.goShrooms.textContent = String(summary.shrooms);
+      this.goScore.textContent = String(summary.score);
+      this.goSpeed.textContent = `${summary.averageSpeed} MS`;
+      this.nickValue = '';
+      this.goNickInput.value = '';
+    } else {
+      this.goWinWrap.classList.add('hidden');
+      this.goLoseWrap.classList.remove('hidden');
+    }
+
+    this.syncVirtualKeyboardVisibility();
+
+    if (summary.win && !this.vkb.isVisible()) {
+      window.setTimeout(() => this.goNickInput.focus(), 60);
+    }
+  }
+
+  private saveAndReturnToMenu(): void {
+    if (this.lastGameOver?.win) {
+      const nick = this.goNickInput.value.trim() || this.nickValue.trim();
+      saveHighScore(nick || 'UNKN', this.lastGameOver.score);
+      this.audio.playSfx('enter');
+    }
+    this.enterMenu(false);
+  }
+
+  /* ===================== HUD & WAR ROOM SYNC ===================== */
+
+  private triggerHudBounce(): void {
+    if (this.hudBounceTimer !== null) {
+      window.clearTimeout(this.hudBounceTimer);
+    }
+    for (const card of this.hudBounceCards) {
+      card.classList.add('hud-bounce');
+    }
+    this.hudBounceTimer = window.setTimeout(() => {
+      for (const card of this.hudBounceCards) {
+        card.classList.remove('hud-bounce');
+      }
+      this.hudBounceTimer = null;
+    }, 140);
+  }
+
+  private syncHudValues(): void {
+    const snap = this.engine.getHudSnapshot();
+    this.hudScoreVal.textContent = snap.score !== null ? String(snap.score) : '-';
+    this.hudLastVal.textContent = `${snap.timeLast} MS`;
+    this.hudSpeedVal.textContent = `${snap.timeCurrent} MS`;
+    this.hudBestVal.textContent = snap.timeHi < 9999 ? `${snap.timeHi} MS` : '-- MS';
+    this.hudShroomsVal.textContent = String(snap.shrooms);
+    this.hudFailsVal.textContent = String(snap.fails);
+
+    this.modeBadge.textContent = `MODE: ${MODE_LABELS[snap.mode]}`;
+    this.modeBadge.classList.toggle('mode-numbers', snap.mode === GameMode.NUMBERS);
+    this.modeBadge.classList.toggle('mode-hardcode', snap.mode === GameMode.HARDCODE);
+
+    for (const pip of this.cityPips) {
+      const tid = Number(pip.dataset.tile);
+      const trig = snap.triggers.find((t) => t.tileId === tid);
+      pip.classList.toggle('visited', !trig || trig.visited);
+    }
+  }
+
+  private syncWarRoomUI(state: WarRoomState): void {
+    if (!state.active) {
+      this.warModal.classList.add('hidden');
+      if (this.scene === 'game') {
+        this.gameHud.classList.remove('hidden');
+      }
+      this.syncVirtualKeyboardVisibility();
+      return;
+    }
+
+    this.warModal.classList.remove('hidden');
+    this.gameHud.classList.add('hidden');
+
+    // Hearts
+    this.warPlayerHp.innerHTML = '';
+    for (let i = 0; i < state.playerHp; i++) {
+      const h = document.createElement('span');
+      h.className = 'heart-sprite heart-player';
+      this.warPlayerHp.appendChild(h);
+    }
+
+    this.warSnakeHp.innerHTML = '';
+    for (let i = 0; i < state.snakeHp; i++) {
+      const h = document.createElement('span');
+      h.className = 'heart-sprite heart-snake';
+      this.warSnakeHp.appendChild(h);
+    }
+
+    // Highlight typed progress against snake's target string (ignoring spaces as in original!)
+    const targetDisplay = state.currentString.toUpperCase();
+    const typedNorm = normalizeWarText(state.inputText);
+    this.warWords.innerHTML = '';
+    let normIdx = 0;
+    for (let i = 0; i < targetDisplay.length; i++) {
+      const ch = targetDisplay[i];
+      const span = document.createElement('span');
+      span.textContent = ch;
+      if (ch === ' ') {
+        span.className = 'war-char-pending';
+      } else if (normIdx < typedNorm.length) {
+        const expected = ch.toLowerCase();
+        span.className = typedNorm[normIdx] === expected ? 'war-char-ok' : 'war-char-bad';
+        normIdx++;
+      } else {
+        span.className = 'war-char-pending';
+      }
+      this.warWords.appendChild(span);
+    }
+
+    if (this.warInput.value !== state.inputText) {
+      this.warInput.value = state.inputText;
+    }
+
+    this.warMessage.textContent = state.message;
+    this.warMessage.className = `war-message msg-${state.messageKind}`;
+
+    this.syncVirtualKeyboardVisibility();
+    if (!this.vkb.isVisible()) {
+      this.warInput.focus();
+    }
+  }
+
+  /* ===================== INPUT HANDLERS ===================== */
+
+  private handleVirtualChar(ch: string): void {
+    this.audio.unlock();
+
+    if (this.scene === 'game') {
+      if (this.engine.atWar) {
+        this.engine.appendWarRoomChar(ch);
+        this.vkb.flashKey(ch, 'hit');
+      } else {
+        const res = this.engine.handleMoveKey(ch);
+        if (res === 'hit') this.vkb.flashKey(ch, 'hit');
+        else if (res === 'miss') this.vkb.flashKey(ch, 'miss');
+      }
+      return;
+    }
+
+    if (this.scene === 'gameover' && this.lastGameOver?.win) {
+      if (this.nickValue.length < 4 && /^[a-z0-9]$/i.test(ch)) {
+        this.nickValue += ch.toUpperCase();
+        this.goNickInput.value = this.nickValue;
+        this.audio.playSfx('jump');
+        this.vkb.flashKey(ch, 'hit');
+      }
+    }
+  }
+
+  private handleVirtualBackspace(): void {
+    this.audio.unlock();
+    if (this.scene === 'game' && this.engine.atWar) {
+      this.engine.backspaceWarRoom();
+      return;
+    }
+    if (this.scene === 'gameover' && this.lastGameOver?.win) {
+      this.nickValue = this.nickValue.slice(0, -1);
+      this.goNickInput.value = this.nickValue;
+    }
+  }
+
+  private handleVirtualSpace(): void {
+    this.audio.unlock();
+    if (this.scene === 'game' && this.engine.atWar) {
+      this.engine.appendWarRoomChar(' ');
+    }
+  }
+
+  private handleVirtualEnter(): void {
+    this.audio.unlock();
+    if (this.scene === 'game' && this.engine.atWar) {
+      this.engine.submitWarRoom();
+      return;
+    }
+    if (this.scene === 'gameover') {
+      this.saveAndReturnToMenu();
+    }
+  }
+
+  private handlePhysicalKeyDown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    this.audio.unlock();
+
+    // Escape returns to menu (browser equivalent of Godot quit)
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (this.scene === 'game' || this.scene === 'briefing' || this.scene === 'ready') {
+        this.enterMenu(false);
+      } else if (this.scene === 'intro') {
+        this.enterMenu(true);
+      }
+      return;
+    }
+
+    if (this.scene === 'intro') {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        this.enterMenu(true);
+      }
+      return;
+    }
+
+    if (this.scene === 'menu') {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        this.enterBriefing();
+      }
+      return;
+    }
+
+    if (this.scene === 'briefing') {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        this.enterReadyCountdown();
+      } else if (e.key === '1' && PLAYABLE_MAPS[0]) {
+        this.settings.selectedMapId = PLAYABLE_MAPS[0].id;
+        persistSettings(this.settings);
+        this.renderMapSelector();
+        this.audio.playSfx('enter');
+      } else if (e.key === '2' && PLAYABLE_MAPS[1]) {
+        this.settings.selectedMapId = PLAYABLE_MAPS[1].id;
+        persistSettings(this.settings);
+        this.renderMapSelector();
+        this.audio.playSfx('enter');
+      }
+      return;
+    }
+
+    if (this.scene === 'ready') {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        this.enterGame();
+      }
+      return;
+    }
+
+    if (this.scene === 'game') {
+      if (this.engine.atWar) {
+        // If native input isn't focused (e.g. tablet with BT keyboard + readonly), handle directly!
+        const inputFocused = document.activeElement === this.warInput && !this.warInput.readOnly;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.engine.submitWarRoom();
+        } else if (!inputFocused) {
+          if (e.key === 'Backspace') {
+            e.preventDefault();
+            this.engine.backspaceWarRoom();
+          } else if (e.key === ' ') {
+            e.preventDefault();
+            this.engine.appendWarRoomChar(' ');
+          } else if (e.key.length === 1 && /^[a-z0-9]$/i.test(e.key)) {
+            e.preventDefault();
+            this.engine.appendWarRoomChar(e.key);
+            this.vkb.flashKey(e.key, 'hit');
+          }
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && /^[a-z0-9]$/i.test(e.key)) {
+        e.preventDefault();
+        const res = this.engine.handleMoveKey(e.key);
+        if (res === 'hit') this.vkb.flashKey(e.key, 'hit');
+        else if (res === 'miss') this.vkb.flashKey(e.key, 'miss');
+      }
+      return;
+    }
+
+    if (this.scene === 'gameover') {
+      const nickFocused = document.activeElement === this.goNickInput && !this.goNickInput.readOnly;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.saveAndReturnToMenu();
+      } else if (this.lastGameOver?.win && !nickFocused) {
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          this.handleVirtualBackspace();
+        } else if (e.key.length === 1 && /^[a-z0-9]$/i.test(e.key)) {
+          e.preventDefault();
+          this.handleVirtualChar(e.key);
+        }
+      } else if (!this.lastGameOver?.win && e.key === ' ') {
+        e.preventDefault();
+        this.enterMenu(false);
+      }
+    }
+  }
+
+  private bindUIEvents(): void {
+    window.addEventListener('keydown', (e) => this.handlePhysicalKeyDown(e));
+
+    // Unlock Web Audio on first pointer gesture anywhere
+    const unlockOnce = () => {
+      this.audio.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+
+    // Top bar controls
+    this.btnToggleKb.addEventListener('click', () => {
+      this.audio.unlock();
+      const order: Array<GameSettings['keyboardMode']> = ['auto', 'on', 'off'];
+      const next = order[(order.indexOf(this.settings.keyboardMode) + 1) % order.length];
+      this.settings.keyboardMode = next;
+      persistSettings(this.settings);
+      this.syncToolbarButtons();
+      this.syncVirtualKeyboardVisibility();
+      this.audio.playSfx('enter');
+    });
+
+    this.btnToggleSfx.addEventListener('click', () => {
+      this.audio.unlock();
+      this.settings.sfxEnabled = !this.settings.sfxEnabled;
+      this.audio.setSfxEnabled(this.settings.sfxEnabled);
+      persistSettings(this.settings);
+      this.syncToolbarButtons();
+      if (this.settings.sfxEnabled) this.audio.playSfx('enter');
+    });
+
+    this.btnToggleMusic.addEventListener('click', () => {
+      this.audio.unlock();
+      this.settings.musicEnabled = !this.settings.musicEnabled;
+      this.audio.setMusicEnabled(this.settings.musicEnabled);
+      persistSettings(this.settings);
+      this.syncToolbarButtons();
+    });
+
+    this.btnBackMenu.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playSfx('enter');
+      this.enterMenu(false);
+    });
+
+    this.btnFullscreen.addEventListener('click', () => {
+      this.audio.unlock();
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    // Intro controls
+    this.btnIntroMenu.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playSfx('enter');
+      this.enterMenu(true);
+    });
+    this.btnIntroSkip.addEventListener('click', () => {
+      this.audio.unlock();
+      this.enterMenu(true);
+    });
+    this.sceneIntro.addEventListener('click', (e) => {
+      if (e.target === this.sceneIntro || this.introSplashes.contains(e.target as Node)) {
+        this.audio.unlock();
+        this.enterMenu(true);
+      }
+    });
+
+    // Menu controls
+    this.btnMenuPlay.addEventListener('click', () => {
+      this.audio.unlock();
+      this.enterBriefing();
+    });
+    this.btnMenuCredits.addEventListener('click', () => {
+      this.audio.unlock();
+      this.enterIntro();
+    });
+
+    // Briefing controls
+    this.btnToggleStalk.addEventListener('click', () => {
+      this.audio.unlock();
+      this.settings.snakesMoveOnTypo = !this.settings.snakesMoveOnTypo;
+      persistSettings(this.settings);
+      this.syncToolbarButtons();
+      this.audio.playSfx('enter');
+    });
+    this.btnBriefingBack.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playSfx('enter');
+      this.enterMenu(false);
+    });
+    this.btnBriefingStart.addEventListener('click', () => {
+      this.audio.unlock();
+      this.enterReadyCountdown();
+    });
+
+    // War Room native input sync (for desktop / physical keyboard users)
+    this.warInput.addEventListener('input', () => {
+      this.engine.setWarRoomInput(this.warInput.value);
+    });
+    this.btnWarSubmit.addEventListener('click', () => {
+      this.audio.unlock();
+      this.engine.submitWarRoom();
+    });
+
+    // Game Over controls
+    this.goNickInput.addEventListener('input', () => {
+      this.nickValue = this.goNickInput.value
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 4);
+      this.goNickInput.value = this.nickValue;
+    });
+    this.btnGoSave.addEventListener('click', () => {
+      this.audio.unlock();
+      this.saveAndReturnToMenu();
+    });
+    this.btnGoRetry.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playSfx('enter');
+      this.enterMenu(false);
+    });
+  }
+}
+
+const app = new YouWillTypeApp();
+void app.init();

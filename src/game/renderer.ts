@@ -1,0 +1,538 @@
+import {
+  CLEAR_COLOR,
+  DIE_ANIM_DURATION_SEC,
+  TILE_H,
+  TILE_W,
+  TILESET_REGIONS,
+  UNIT_H,
+  UNIT_W,
+} from './constants';
+import { GameEngine } from './engine';
+import { decodeGodotTileData, getSortedTiles, hexToPixel, type DecodedTile } from './hex';
+import { GAME_OVER_TILE_DATA, MENU_TILE_DATA } from './maps';
+import type { LetterSlot, SceneName, WorldEntity } from './types';
+
+export interface SpriteAssets {
+  hexes: HTMLImageElement;
+  units: HTMLImageElement;
+  selectors: HTMLImageElement;
+  filmgrain: HTMLImageElement;
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = src;
+  });
+}
+
+export async function loadSpriteAssets(): Promise<SpriteAssets> {
+  const [hexes, units, selectors, filmgrain] = await Promise.all([
+    loadImage('./assets/sprites/hexes.png'),
+    loadImage('./assets/sprites/units.png'),
+    loadImage('./assets/sprites/selectors.png'),
+    loadImage('./assets/sprites/filmgrain.png'),
+  ]);
+  return { hexes, units, selectors, filmgrain };
+}
+
+export class GameRenderer {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private assets: SpriteAssets;
+
+  private menuTiles: DecodedTile[];
+  private gameOverTiles: DecodedTile[];
+  private menuCameraX = 110;
+  private menuCameraTargetX = 110;
+  private grainTick = 0;
+
+  public retroGrain = true;
+
+  constructor(canvas: HTMLCanvasElement, assets: SpriteAssets) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable');
+    }
+    this.ctx = ctx;
+    this.assets = assets;
+    this.menuTiles = getSortedTiles(decodeGodotTileData(MENU_TILE_DATA));
+    this.gameOverTiles = getSortedTiles(decodeGodotTileData(GAME_OVER_TILE_DATA));
+  }
+
+  public resize(cssWidth: number, cssHeight: number): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(cssWidth * dpr));
+    const h = Math.max(1, Math.floor(cssHeight * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  public setMenuCameraStage(stage: 'menu' | 'briefing' | 'ready'): void {
+    if (stage === 'menu') {
+      this.menuCameraTargetX = 110;
+    } else {
+      // Smoothly pan right over the menu island matching menu.tscn anims/intro
+      this.menuCameraTargetX = 370;
+    }
+  }
+
+  public render(scene: SceneName, engine: GameEngine, timeSec: number, dtSec: number): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    if (cw === 0 || ch === 0) return;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = CLEAR_COLOR;
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (scene === 'intro') {
+      ctx.fillStyle = '#181425';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+      return;
+    }
+
+    if (scene === 'menu' || scene === 'briefing' || scene === 'ready') {
+      this.renderMenuBackdrop(timeSec, dtSec);
+    } else if (scene === 'gameover') {
+      this.renderGameOverBackdrop(timeSec);
+    } else {
+      this.renderGameWorld(engine, timeSec);
+    }
+
+    // Subtle vignette & retro grain overlay (faithful to blur.tscn + old_film.tscn without hurting legibility)
+    this.renderPostAtmosphere(timeSec, scene === 'gameover');
+    ctx.restore();
+  }
+
+  private computeZoom(cw: number, ch: number, forBackdrop = false): number {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssMin = Math.min(cw / dpr, ch / dpr);
+    // Keep ~10-14 hexes across on 10" tablets & phones, crisp 4x on desktop (matching zoom 0.25 in game.tscn!)
+    let cssScale: number;
+    if (forBackdrop) {
+      cssScale = Math.max(2.5, Math.min(4.5, cssMin / 165));
+    } else {
+      cssScale = Math.max(2.6, Math.min(4.6, cssMin / 138));
+    }
+    return Math.max(2, Math.round(cssScale * dpr));
+  }
+
+  private renderMenuBackdrop(timeSec: number, dtSec: number): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const zoom = this.computeZoom(cw, ch, true);
+
+    const lerp = 1 - Math.exp(-3.2 * Math.min(dtSec, 0.1));
+    this.menuCameraX += (this.menuCameraTargetX - this.menuCameraX) * lerp;
+    const camY = 92 + Math.sin(timeSec * 0.6) * 2.5;
+
+    ctx.save();
+    ctx.translate(Math.round(cw * 0.5), Math.round(ch * 0.5));
+    ctx.scale(zoom, zoom);
+    ctx.translate(-Math.round(this.menuCameraX), -Math.round(camY));
+
+    this.drawTileList(this.menuTiles);
+
+    // Decorative animated entities from menu.tscn (shrooms, penguin, snake)
+    const bob = Math.floor(timeSec * 3.5) % 2 === 0 ? 0 : 1;
+    this.drawUnitSprite(50, 62 + bob, 3, 5, false, 1); // red shroom
+    this.drawUnitSprite(120, 102 + bob, 1, 4, false, 1); // brown shroom
+    this.drawUnitSprite(130, 62 + bob, 6, 4, false, 1); // penguin
+    this.drawUnitSprite(-10, 90 + bob, 2, 5, true, 1); // snake
+
+    ctx.restore();
+  }
+
+  private renderGameOverBackdrop(timeSec: number): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const zoom = this.computeZoom(cw, ch, true);
+
+    ctx.save();
+    ctx.translate(Math.round(cw * 0.5), Math.round(ch * 0.5));
+    ctx.scale(zoom, zoom);
+    ctx.translate(-90 - Math.round(Math.sin(timeSec * 0.35) * 8), -74);
+    this.drawTileList(this.gameOverTiles);
+    ctx.restore();
+
+    // Soft darkening scrim so Game Over / Victory panels pop clearly
+    ctx.fillStyle = 'rgba(20, 18, 34, 0.42)';
+    ctx.fillRect(0, 0, cw, ch);
+  }
+
+  private renderGameWorld(engine: GameEngine, timeSec: number): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const zoom = this.computeZoom(cw, ch, false);
+
+    // Screen shake on typo
+    let shakeX = 0;
+    let shakeY = 0;
+    if (engine.shakeTime > 0) {
+      const mag = (engine.shakeTime / 0.22) * 3.5;
+      shakeX = Math.sin(timeSec * 90) * mag;
+      shakeY = Math.cos(timeSec * 110) * mag * 0.6;
+    }
+
+    ctx.save();
+    ctx.translate(Math.round(cw * 0.5 + shakeX * zoom * 0.35), Math.round(ch * 0.5 + shakeY * zoom * 0.35));
+    ctx.scale(zoom, zoom);
+    ctx.translate(-Math.round(engine.cameraX), -Math.round(engine.cameraY));
+
+    // 1. Hex terrain tiles (back-to-front y-sorted)
+    this.drawTileList(engine.sortedTiles);
+
+    // 2. Subtle pulsing highlight halo on unvisited city triggers so targets gleam
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5);
+    for (const trig of engine.triggers) {
+      if (trig.visited) continue;
+      const p = hexToPixel(trig.x, trig.y);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.22 + pulse * 0.35).toFixed(2)})`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(p.x + 2.5, p.y + 2.5, TILE_W - 5, TILE_H - 7);
+      ctx.restore();
+    }
+
+    // 3. Y-sorted entities (shrooms, snakes, player)
+    const drawables: Array<{ sortY: number; draw: () => void }> = [];
+
+    for (const shroom of engine.shroomsList) {
+      if (shroom.removed) continue;
+      const p = hexToPixel(shroom.x, shroom.y);
+      drawables.push({
+        sortY: p.y,
+        draw: () => this.drawWorldEntity(shroom, p.x, p.y),
+      });
+    }
+
+    for (const snake of engine.snakes) {
+      if (snake.removed) continue;
+      const endP = hexToPixel(snake.x, snake.y);
+      let drawX = endP.x;
+      let drawY = endP.y;
+      if (
+        snake.moveFromX !== undefined &&
+        snake.moveFromY !== undefined &&
+        snake.moveProgress !== undefined &&
+        snake.moveProgress < 1
+      ) {
+        const t = snake.moveProgress;
+        drawX = snake.moveFromX + (endP.x - snake.moveFromX) * t;
+        drawY = snake.moveFromY + (endP.y - snake.moveFromY) * t - Math.sin(t * Math.PI) * 3;
+      }
+      drawables.push({
+        sortY: drawY,
+        draw: () => this.drawWorldEntity(snake, drawX, drawY),
+      });
+    }
+
+    // Player entity
+    const playerPx = engine.getPlayerRenderPixel();
+    drawables.push({
+      sortY: playerPx.y + 0.5,
+      draw: () => this.drawPlayer(engine),
+    });
+
+    drawables.sort((a, b) => a.sortY - b.sortY);
+    for (const item of drawables) {
+      item.draw();
+    }
+
+    // 4. Floating keycap letters around the player (hidden during hop or war room)
+    if (!engine.moveAnim && !engine.atWar && engine.gameIsRunning) {
+      const basePx = hexToPixel(engine.player.x, engine.player.y);
+      for (const slot of engine.letters) {
+        if (!slot.visible) continue;
+        this.drawLetterSelector(basePx.x + slot.offsetX, basePx.y + slot.offsetY, slot);
+      }
+    }
+
+    // 5. Micro-feedback popups (+1000, MISS, SHROOM, MODE UP)
+    for (const popup of engine.popups) {
+      const t = popup.elapsed / popup.duration;
+      const alpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
+      const py = popup.y - t * 14;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.font = '8px "04B_03", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#000000';
+      ctx.fillText(popup.text, Math.round(popup.x) + 1, Math.round(py) + 1);
+      ctx.fillStyle = popup.color;
+      ctx.fillText(popup.text, Math.round(popup.x), Math.round(py));
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // 6. Screen-space offscreen city compass markers (helps tremendously on tablets & phones!)
+    if (!engine.atWar && engine.gameIsRunning) {
+      this.renderOffscreenCityArrows(engine, zoom, timeSec);
+    }
+  }
+
+  private drawTileList(tiles: readonly DecodedTile[]): void {
+    const ctx = this.ctx;
+    const hexImg = this.assets.hexes;
+    for (const tile of tiles) {
+      const region = TILESET_REGIONS[tile.tileId];
+      if (!region) continue;
+      const p = hexToPixel(tile.x, tile.y);
+      ctx.drawImage(hexImg, region.x, region.y, region.w, region.h, p.x, p.y, TILE_W, TILE_H);
+    }
+  }
+
+  private drawWorldEntity(ent: WorldEntity, px: number, py: number): void {
+    const bob = ent.animPhase >= 0.2 && ent.animPhase < 0.4 ? 1 : 0;
+    let spriteOffsetY = -4 + bob;
+    let opacity = 1;
+
+    if (ent.dying) {
+      const t = Math.min(1, ent.dieElapsed / DIE_ANIM_DURATION_SEC);
+      spriteOffsetY = -4 - t * 20;
+      opacity = t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35;
+    }
+
+    this.drawUnitSprite(
+      Math.round(px + 2),
+      Math.round(py + spriteOffsetY),
+      ent.frame,
+      ent.dying ? -1 : ent.shadowFrame,
+      ent.flipH,
+      Math.max(0, opacity),
+      Math.round(px + 2),
+      Math.round(py - 4),
+    );
+  }
+
+  private drawPlayer(engine: GameEngine): void {
+    const ent = engine.player;
+    const basePx = hexToPixel(ent.x, ent.y);
+
+    if (!engine.moveAnim) {
+      const bob = ent.animPhase >= 0.2 && ent.animPhase < 0.4 ? 1 : 0;
+      this.drawUnitSprite(
+        Math.round(basePx.x + 2),
+        Math.round(basePx.y - 4 + bob),
+        ent.frame,
+        ent.shadowFrame,
+        ent.flipH,
+        1,
+        Math.round(basePx.x + 2),
+        Math.round(basePx.y - 4),
+      );
+      return;
+    }
+
+    // Hop arc animation matching entity.tscn move_a/d/q/e/z/c
+    const anim = engine.moveAnim;
+    const t = Math.min(1, anim.elapsed / anim.duration);
+    const curPx = engine.getPlayerRenderPixel();
+    const arcLift = Math.sin(t * Math.PI) * 6.5;
+
+    this.drawUnitSprite(
+      Math.round(curPx.x + 2),
+      Math.round(curPx.y - 4 - arcLift),
+      ent.frame,
+      ent.shadowFrame,
+      ent.flipH,
+      1,
+      Math.round(curPx.x + 2),
+      Math.round(curPx.y - 4),
+    );
+  }
+
+  private drawUnitSprite(
+    sx: number,
+    sy: number,
+    frame: number,
+    shadowFrame: number,
+    flipH: boolean,
+    opacity: number,
+    shadowX = sx,
+    shadowY = sy,
+  ): void {
+    const ctx = this.ctx;
+    const img = this.assets.units;
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+
+    // Draw ground shadow first (from units.png 4x4 grid of 16x16 sprites)
+    if (shadowFrame >= 0) {
+      const shCol = shadowFrame % 4;
+      const shRow = Math.floor(shadowFrame / 4);
+      ctx.drawImage(
+        img,
+        shCol * UNIT_W,
+        shRow * UNIT_H,
+        UNIT_W,
+        UNIT_H,
+        shadowX,
+        shadowY,
+        UNIT_W,
+        UNIT_H,
+      );
+    }
+
+    const col = frame % 4;
+    const row = Math.floor(frame / 4);
+    if (flipH) {
+      ctx.translate(sx + UNIT_W, sy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, col * UNIT_W, row * UNIT_H, UNIT_W, UNIT_H, 0, 0, UNIT_W, UNIT_H);
+    } else {
+      ctx.drawImage(img, col * UNIT_W, row * UNIT_H, UNIT_W, UNIT_H, sx, sy, UNIT_W, UNIT_H);
+    }
+
+    ctx.restore();
+  }
+
+  private drawLetterSelector(px: number, py: number, slot: LetterSlot): void {
+    const ctx = this.ctx;
+    const sel = this.assets.selectors;
+
+    // Matching letter.tscn animation: bounces vertically between y=-2 and y=0
+    const phase = slot.animPhase;
+    let bounceY = -2;
+    if (phase < 0.2) {
+      bounceY = -2 + (phase / 0.2) * 2;
+    } else if (phase < 0.3) {
+      bounceY = 0 - ((phase - 0.2) / 0.1) * 2;
+    }
+
+    const drawX = Math.round(px);
+    const drawY = Math.round(py);
+
+    // Shadow keycap base (selectors.png left half: 0, 0, 20, 22)
+    ctx.drawImage(sel, 0, 0, 20, 22, drawX, drawY, 20, 22);
+
+    // White keycap top (selectors.png right half: 20, 0, 20, 22)
+    const capY = Math.round(drawY + bounceY);
+    ctx.drawImage(sel, 20, 0, 20, 22, drawX, capY, 20, 22);
+
+    // Crisp pixel uppercase character centered inside keycap
+    ctx.save();
+    ctx.font = '8px "04B_03", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#181425';
+    ctx.fillText(slot.letter.toUpperCase(), drawX + 10, capY + 10);
+    ctx.restore();
+  }
+
+  private renderOffscreenCityArrows(engine: GameEngine, zoom: number, timeSec: number): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pad = 26 * dpr;
+
+    const cityColors: Record<number, string> = {
+      21: '#5fcde4', // blue city
+      22: '#fbf236', // gold city
+      23: '#99e550', // green city
+    };
+
+    const pulse = 1 + Math.sin(timeSec * 6) * 0.12;
+
+    for (const trig of engine.triggers) {
+      if (trig.visited) continue;
+      const worldP = hexToPixel(trig.x, trig.y);
+      const sx = cw * 0.5 + (worldP.x + 10 - engine.cameraX) * zoom;
+      const sy = ch * 0.5 + (worldP.y + 10 - engine.cameraY) * zoom;
+
+      // Only draw edge arrow if city is outside the visible canvas bounds
+      if (sx >= pad && sx <= cw - pad && sy >= pad && sy <= ch - pad) {
+        continue;
+      }
+
+      const dx = sx - cw * 0.5;
+      const dy = sy - ch * 0.5;
+      const angle = Math.atan2(dy, dx);
+
+      const maxX = cw * 0.5 - pad;
+      const maxY = ch * 0.5 - pad;
+      const scale = Math.min(
+        Math.abs(dx) > 0.001 ? maxX / Math.abs(dx) : Infinity,
+        Math.abs(dy) > 0.001 ? maxY / Math.abs(dy) : Infinity,
+      );
+      const ax = cw * 0.5 + dx * scale;
+      const ay = ch * 0.5 + dy * scale;
+
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(angle);
+      ctx.scale(pulse, pulse);
+
+      const sz = 9 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(sz, 0);
+      ctx.lineTo(-sz * 0.75, -sz * 0.65);
+      ctx.lineTo(-sz * 0.4, 0);
+      ctx.lineTo(-sz * 0.75, sz * 0.65);
+      ctx.closePath();
+
+      ctx.fillStyle = cityColors[trig.tileId] ?? '#fbf236';
+      ctx.strokeStyle = '#181425';
+      ctx.lineWidth = 2 * dpr;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderPostAtmosphere(timeSec: number, strongVignette: boolean): void {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+
+    // Radial edge vignette matching vidgete.png / tilt-shift feel
+    const grad = ctx.createRadialGradient(
+      cw * 0.5,
+      ch * 0.5,
+      Math.min(cw, ch) * (strongVignette ? 0.28 : 0.38),
+      cw * 0.5,
+      ch * 0.5,
+      Math.max(cw, ch) * 0.72,
+    );
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, strongVignette ? 'rgba(15, 13, 28, 0.58)' : 'rgba(15, 13, 28, 0.34)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Subtle animated film grain at 12fps matching old_film.tscn
+    if (this.retroGrain && this.assets.filmgrain.complete) {
+      const tick = Math.floor(timeSec * 12);
+      if (tick !== this.grainTick) {
+        this.grainTick = tick;
+      }
+      const ox = -((this.grainTick * 73) % 256);
+      const oy = -((this.grainTick * 41) % 256);
+      ctx.save();
+      ctx.globalAlpha = 0.055;
+      ctx.globalCompositeOperation = 'screen';
+      const tileSize = 512;
+      for (let x = ox; x < cw; x += tileSize) {
+        for (let y = oy; y < ch; y += tileSize) {
+          ctx.drawImage(this.assets.filmgrain, x, y);
+        }
+      }
+      ctx.restore();
+    }
+  }
+}

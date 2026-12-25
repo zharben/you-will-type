@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#306082" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>You Will Type — Arcade Hex Typing Game</title>
+    <link rel="icon" type="image/png" href="./assets/sprites/icon.png" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Slim Top Utility Bar -->
+      <header id="top-bar" class="top-bar">
+        <div class="top-bar-left">
+          <span id="brand-pill" class="pill pill-brand">YOU WILL TYPE</span>
+          <div id="game-progress-strip" class="progress-strip hidden">
+            <span id="mode-badge" class="pill pill-mode">MODE: LETTERS</span>
+            <div id="city-tracker" class="city-tracker" aria-label="Cities visited">
+              <span class="city-pip" data-tile="21" title="Blue City"></span>
+              <span class="city-pip" data-tile="22" title="Gold City"></span>
+              <span class="city-pip" data-tile="23" title="Green City"></span>
+            </div>
+            <span id="map-badge" class="pill pill-map">ISLAND I</span>
+          </div>
+        </div>
+        <div class="top-bar-right">
+          <button id="btn-toggle-kb" class="util-btn" type="button" title="Toggle On-Screen Keyboard">
+            KB: AUTO
+          </button>
+          <button id="btn-toggle-sfx" class="util-btn active" type="button" title="Toggle Sound Effects">
+            SFX: ON
+          </button>
+          <button id="btn-toggle-music" class="util-btn active" type="button" title="Toggle Music">
+            BGM: ON
+          </button>
+          <button id="btn-back-menu" class="util-btn hidden" type="button" title="Return to Menu (Esc)">
+            MENU
+          </button>
+          <button id="btn-fullscreen" class="util-btn" type="button" title="Toggle Fullscreen">
+            FULL
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Stage Area (Canvas + Scene Overlays) -->
+      <main id="stage-wrap" class="stage-wrap">
+        <canvas id="game-canvas" class="game-canvas"></canvas>
+
+        <!-- INTRO SCENE -->
+        <section id="scene-intro" class="scene-overlay scene-intro">
+          <div id="intro-splashes" class="intro-splashes">
+            <img id="splash-p1x" class="splash-logo" src="./assets/sprites/black_400px.png" alt="P1X" />
+            <img id="splash-aseprite" class="splash-logo" src="./assets/sprites/header-logo.png" alt="Aseprite" />
+            <div id="splash-tech" class="splash-tech">
+              <img class="splash-logo-inline" src="./assets/sprites/godot-logo.png" alt="Original Godot Engine" />
+              <div class="splash-port-note">RE-IMPLEMENTED IN TYPESCRIPT + VITE.JS</div>
+            </div>
+          </div>
+
+          <div id="intro-credits" class="retro-panel intro-credits hidden">
+            <div class="credits-text">
+              <div class="credits-heading">YOU WILL TYPE BY P1X / 2017</div>
+              <div class="credits-rule">-------------------------------</div>
+              <div class="credits-grid">
+                <div>
+                  <div class="credits-label"># ORIGINAL CODE / GFX</div>
+                  <div>KRZYSZTOF JANKOWSKI</div>
+                  <div class="credits-label"># MUSIC</div>
+                  <div>VINTAGE SYNTH LOOPS</div>
+                  <div>&gt; SCIRRA STORE</div>
+                </div>
+                <div>
+                  <div class="credits-label"># ORIGINAL ENGINE</div>
+                  <div>GODOT ENGINE · ASEPRITE</div>
+                  <div class="credits-label"># WEB RE-IMPLEMENTATION</div>
+                  <div>TYPESCRIPT · VITE.JS</div>
+                  <div class="credits-label"># ORIGINAL REPO</div>
+                  <div>GITHUB.COM/W84DEATH/YOU-WILL-TYPE</div>
+                </div>
+              </div>
+            </div>
+            <button id="btn-intro-menu" class="retro-cta blink-text" type="button">
+              SPACEBAR / TAP &gt; MENU
+            </button>
+          </div>
+
+          <button id="btn-intro-skip" class="skip-hint" type="button">TAP OR PRESS SPACE TO SKIP</button>
+        </section>
+
+        <!-- MENU SCENE -->
+        <section id="scene-menu" class="scene-overlay scene-menu hidden">
+          <div class="menu-stack">
+            <div class="menu-super">P1X PRESENTS</div>
+            <div id="menu-logo" class="keycap-logo" aria-label="YOU WILL TYPE"></div>
+            <div class="menu-version">VERSION BETA 1 · TYPESCRIPT / VITE EDITION</div>
+
+            <div class="highscores-wrap">
+              <div class="retro-panel highscores-header">HIGH SCORES</div>
+              <div class="retro-panel highscores-body">
+                <ol id="highscores-list" class="highscores-list"></ol>
+              </div>
+            </div>
+
+            <div class="menu-actions">
+              <button id="btn-menu-play" class="retro-cta blink-text" type="button">
+                SPACEBAR / TAP &gt; NEW GAME
+              </button>
+              <button id="btn-menu-credits" class="util-btn menu-secondary-btn" type="button">
+                CREDITS
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- BRIEFING / HOW TO PLAY SCENE -->
+        <section id="scene-briefing" class="scene-overlay scene-briefing hidden">
+          <div class="briefing-stack">
+            <div class="briefing-columns">
+              <div class="briefing-col">
+                <div class="retro-panel briefing-title">HOW TO PLAY</div>
+                <div class="retro-panel briefing-card">
+                  <p>1. VISIT ALL THE CITY TILES ON THE MAP</p>
+                  <div class="briefing-cities">
+                    <span class="sprite-hex hex-city-blue" aria-hidden="true"></span>
+                    <span class="sprite-hex hex-city-gold" aria-hidden="true"></span>
+                    <span class="sprite-hex hex-city-green" aria-hidden="true"></span>
+                  </div>
+                  <p>2. REACT AS FAST AS YOU CAN</p>
+                  <p>3. DON'T PAUSE</p>
+                  <p>4. COLLECT SHROOMS TO BOOST SCORE</p>
+                </div>
+              </div>
+
+              <div class="briefing-col">
+                <div class="retro-panel briefing-title">SNAKES</div>
+                <div class="retro-panel briefing-card">
+                  <div class="briefing-snakes">
+                    <span class="sprite-unit unit-snake" aria-hidden="true"></span>
+                    <span class="sprite-unit unit-snake" aria-hidden="true"></span>
+                    <span class="sprite-unit unit-snake" aria-hidden="true"></span>
+                  </div>
+                  <p>1. WALKING NEAR SNAKE IS DANGEROUS</p>
+                  <p>2. HE WILL ATTACK (WORD DUEL!)</p>
+                  <p>3. LOSING TO SNAKE ENDS GAME</p>
+                  <p class="briefing-sub">TYPOS LET NEARBY SNAKES CREEP CLOSER!</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="retro-panel briefing-options">
+              <div class="option-group">
+                <span class="option-label">MAP:</span>
+                <div id="map-selector" class="option-pills"></div>
+              </div>
+              <div class="option-group">
+                <span class="option-label">SNAKE PRESSURE:</span>
+                <button id="btn-toggle-stalk" class="option-pill active" type="button">
+                  MOVE ON TYPO: ON
+                </button>
+              </div>
+            </div>
+
+            <div class="menu-actions">
+              <button id="btn-briefing-back" class="util-btn menu-secondary-btn" type="button">
+                &lt; BACK
+              </button>
+              <button id="btn-briefing-start" class="retro-cta blink-text" type="button">
+                SPACEBAR / TAP &gt; START!
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- READY COUNTDOWN SCENE -->
+        <section id="scene-ready" class="scene-overlay scene-ready hidden">
+          <div id="ready-logo" class="keycap-logo ready-logo" aria-label="READY..."></div>
+        </section>
+
+        <!-- WAR ROOM BATTLE MODAL (overlay inside stage during snake encounter) -->
+        <section id="war-room-modal" class="war-room-overlay hidden" role="dialog" aria-label="Snake War Room">
+          <div class="retro-panel war-board">
+            <div class="war-header">
+              <div class="war-hp-box" id="war-player-hp" aria-label="Player health"></div>
+              <div class="war-duel-icons">
+                <span class="war-fighter">
+                  <span class="sprite-hex hex-grass-bg"></span>
+                  <span class="sprite-unit unit-penguin"></span>
+                </span>
+                <span class="war-vs">VS</span>
+                <span class="war-fighter">
+                  <span class="sprite-hex hex-grass-bg"></span>
+                  <span class="sprite-unit unit-snake"></span>
+                </span>
+              </div>
+              <div class="war-hp-box war-hp-enemy" id="war-snake-hp" aria-label="Snake health"></div>
+            </div>
+
+            <div class="war-section-label">SNAKE SAYS:</div>
+            <div id="war-words" class="war-words" aria-live="polite"></div>
+
+            <div class="war-section-label">WRITE SNAKES WORDS:</div>
+            <div class="war-input-row">
+              <input
+                id="war-input"
+                class="war-input"
+                type="text"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="START TYPING..."
+              />
+              <button id="btn-war-submit" class="war-submit-btn" type="button">
+                ATTACK ↵
+              </button>
+            </div>
+
+            <div id="war-message" class="war-message">LOWER CASE ALLOWED</div>
+
+            <div class="war-footer">
+              <div class="retro-panel-green war-timer-pill">
+                <span class="war-timer-label">TIME LEFT:</span>
+                <span class="war-timer-val">UNLIMITED</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- GAME OVER / VICTORY SCENE -->
+        <section id="scene-gameover" class="scene-overlay scene-gameover hidden">
+          <div class="gameover-stack">
+            <div id="gameover-logo" class="keycap-logo" aria-label="YOU WILL TYPE"></div>
+
+            <!-- WIN VIEW -->
+            <div id="gameover-win" class="gameover-win hidden">
+              <div class="retro-panel gameover-banner">
+                <span class="sprite-unit unit-snake"></span>
+                <span>GAME OVER · VICTORY!</span>
+                <span class="sprite-unit unit-snake flip-h"></span>
+              </div>
+
+              <div class="gameover-panels">
+                <div class="retro-panel gameover-stats">
+                  <div class="stat-label">SHROOMS</div>
+                  <div id="go-shrooms" class="stat-val">0</div>
+                  <div class="stat-label">SCORE</div>
+                  <div id="go-score" class="stat-val stat-val-lg">0</div>
+                  <div class="stat-label">AVR. SPEED</div>
+                  <div id="go-speed" class="stat-val">0 MS</div>
+                </div>
+
+                <div class="retro-panel gameover-nick-panel">
+                  <div class="nick-title">YOUR NICK :</div>
+                  <input
+                    id="go-nick-input"
+                    class="nick-input"
+                    type="text"
+                    maxlength="4"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    placeholder="ABCD"
+                  />
+                  <div class="nick-hint">PRESS ENTER TO SAVE AND BACK TO MENU</div>
+                  <button id="btn-go-save" class="retro-cta go-btn" type="button">
+                    SAVE &amp; MENU ↵
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- LOSE VIEW -->
+            <div id="gameover-lose" class="gameover-lose hidden">
+              <div class="retro-panel lose-panel">
+                <div class="lose-snakes">
+                  <span class="sprite-unit unit-snake"></span>
+                </div>
+                <div class="lose-title">SNAKE<br />GETS<br />YOU</div>
+                <button id="btn-go-retry" class="retro-cta blink-text go-btn" type="button">
+                  PRESS ENTER / TAP &gt; MENU
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Authentic Retro In-Game HUD (faithful to gui.tscn) -->
+      <section id="game-hud" class="game-hud hidden" aria-label="Game stats">
+        <div class="hud-card hud-score" data-hud-bounce>
+          <span class="hud-label hud-label-green">SCORE</span>
+          <span id="hud-score-val" class="hud-val hud-val-lg">0</span>
+        </div>
+
+        <div class="hud-card hud-last" data-hud-bounce>
+          <span class="hud-label hud-label-cyan">LAST</span>
+          <span id="hud-last-val" class="hud-val">0 MS</span>
+        </div>
+
+        <div class="hud-card hud-speed" data-hud-bounce>
+          <span id="hud-speed-val" class="hud-val hud-val-speed">0 MS</span>
+          <span class="hud-label hud-label-pink">REACTION</span>
+        </div>
+
+        <div class="hud-card hud-best" data-hud-bounce>
+          <span class="hud-label hud-label-cyan">BEST</span>
+          <span id="hud-best-val" class="hud-val">-- MS</span>
+        </div>
+
+        <div class="hud-card hud-shrooms-fails" data-hud-bounce>
+          <div class="hud-shrooms-col">
+            <span class="sprite-unit unit-shroom hud-shroom-icon" aria-hidden="true"></span>
+            <span id="hud-shrooms-val" class="hud-val hud-val-lg">0</span>
+          </div>
+          <div class="hud-fails-col">
+            <span class="hud-label hud-label-green">FAILS</span>
+            <span id="hud-fails-val" class="hud-val hud-val-lg">0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Responsive 10"-Tablet-Optimized On-Screen Keyboard Dock -->
+      <section id="virtual-keyboard-dock" class="vk-dock hidden" aria-label="On-screen game keyboard"></section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
