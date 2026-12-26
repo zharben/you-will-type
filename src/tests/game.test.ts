@@ -609,10 +609,10 @@ describe('War Room Combat', () => {
   it('scales words, rounds, and countdown timer across levels 1–9', () => {
     expect(getSnakeDuelConfig(1)).toEqual({ snakeHp: 1, wordsCount: 1, timeLimitSec: null });
     expect(getSnakeDuelConfig(2)).toEqual({ snakeHp: 2, wordsCount: 2, timeLimitSec: null });
-    expect(getSnakeDuelConfig(3)).toEqual({ snakeHp: 3, wordsCount: 3, timeLimitSec: null });
-    expect(getSnakeDuelConfig(4)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 120 });
-    expect(getSnakeDuelConfig(5)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 110 });
-    expect(getSnakeDuelConfig(6)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 100 });
+    expect(getSnakeDuelConfig(3)).toEqual({ snakeHp: 2, wordsCount: 3, timeLimitSec: null });
+    expect(getSnakeDuelConfig(4)).toEqual({ snakeHp: 2, wordsCount: 4, timeLimitSec: 120 });
+    expect(getSnakeDuelConfig(5)).toEqual({ snakeHp: 3, wordsCount: 4, timeLimitSec: 110 });
+    expect(getSnakeDuelConfig(6)).toEqual({ snakeHp: 3, wordsCount: 4, timeLimitSec: 100 });
     expect(getSnakeDuelConfig(7)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 90 });
     expect(getSnakeDuelConfig(8)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 80 });
     expect(getSnakeDuelConfig(9)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 70 });
@@ -656,7 +656,7 @@ describe('War Room Combat', () => {
     eng2.setWarRoomInput(eng2.warRoom.currentString);
     expect(eng2.submitWarRoom()).toEqual({ outcome: 'player_won', correct: true });
 
-    // Level 4: 4 words, 4 rounds, 120s timer
+    // Level 4: 4 words, 2 rounds, 120s timer
     const eng4 = new GameEngine({
       rng: createDeterministicRng(8),
       nowMs: () => 1000,
@@ -669,7 +669,7 @@ describe('War Room Combat', () => {
     eng4.player.y = adj4.y;
     (eng4 as unknown as { checkSnakes: () => void }).checkSnakes();
     expect(eng4.atWar).toBe(true);
-    expect(eng4.warRoom.snakeHp).toBe(4);
+    expect(eng4.warRoom.snakeHp).toBe(2);
     expect(eng4.warRoom.currentWords).toHaveLength(4);
     expect(eng4.warRoom.timeLimitSec).toBe(120);
     expect(eng4.warRoom.timeRemainingSec).toBe(120);

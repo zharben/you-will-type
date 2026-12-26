@@ -272,6 +272,9 @@ class YouWillTypeApp {
         this.engine.update(dt);
         this.syncHudValues();
         this.syncWarRoomTimer();
+        if (this.engine.crownTier >= 4) {
+          this.renderTopBarCrown(this.engine.crownTier, now / 1000);
+        }
         if (this.engine.atForestRun) {
           renderForestRunScene(
             this.forestCanvas,
@@ -622,6 +625,28 @@ class YouWillTypeApp {
     }, 140);
   }
 
+  private renderTopBarCrown(crownTier: number, timeSec: number): void {
+    const cctx = this.trophyCrownCanvas.getContext('2d');
+    if (!cctx || crownTier <= 0) return;
+    const w = this.trophyCrownCanvas.width;
+    const h = this.trophyCrownCanvas.height;
+    cctx.clearRect(0, 0, w, h);
+    cctx.imageSmoothingEnabled = false;
+
+    const visualTier = Math.min(crownTier, 4);
+    const scale =
+      visualTier === 1 ? 2.4 :
+      visualTier === 2 ? 1.9 :
+      visualTier === 3 ? 1.6 :
+      1.15;
+    const baseY =
+      visualTier === 1 ? 22 :
+      visualTier === 2 ? 24 :
+      visualTier === 3 ? 25 :
+      26;
+    drawPixelCrown(cctx, w * 0.5, baseY, crownTier, scale, timeSec);
+  }
+
   private syncHudValues(): void {
     const snap = this.engine.getHudSnapshot();
     this.hudScoreVal.textContent = snap.score !== null ? String(snap.score) : '-';
@@ -668,13 +693,7 @@ class YouWillTypeApp {
         if (snap.crownTier > 0) {
           this.trophyCrownWrap.classList.remove('hidden');
           this.trophyCrownName.textContent = getCrownName(snap.crownTier);
-          const cctx = this.trophyCrownCanvas.getContext('2d');
-          if (cctx) {
-            cctx.clearRect(0, 0, this.trophyCrownCanvas.width, this.trophyCrownCanvas.height);
-            cctx.imageSmoothingEnabled = false;
-            const iconScale = Math.max(0.95, 1.35 - Math.min(snap.crownTier - 1, 3) * 0.12);
-            drawPixelCrown(cctx, 16, 22, snap.crownTier, iconScale, performance.now() / 1000);
-          }
+          this.renderTopBarCrown(snap.crownTier, performance.now() / 1000);
         } else {
           this.trophyCrownWrap.classList.add('hidden');
         }

@@ -36,8 +36,12 @@ export function createIdleWarRoomState(): WarRoomState {
 
 /**
  * Returns the War Room difficulty configuration for a given 1-based level number:
- * - Levels 1–4: words per round & snake HP (rounds) equal the level number
- * - After level 4: stays at 4 words and 4 rounds
+ * - Words per round: matches level number for levels 1–4, stays at 4 after level 4
+ * - Rounds (snake HP):
+ *   - Levels 1–2: matches level number (1, 2)
+ *   - Levels 3–4: 2 rounds
+ *   - Levels 5–6: 3 rounds
+ *   - Levels 7–9+: 4 rounds
  * - Levels 4+: countdown timer starts at 120s (level 4) and drops by 10s per level
  */
 export function getSnakeDuelConfig(levelNumber: number): {
@@ -45,12 +49,18 @@ export function getSnakeDuelConfig(levelNumber: number): {
   wordsCount: number;
   timeLimitSec: number | null;
 } {
-  const wordsAndRounds = Math.min(4, Math.max(1, levelNumber));
+  const lvl = Math.max(1, levelNumber);
+  const wordsCount = Math.min(4, lvl);
+  const snakeHp =
+    lvl <= 1 ? 1 :
+    lvl <= 4 ? 2 :
+    lvl <= 6 ? 3 :
+    4;
   const timeLimitSec =
-    levelNumber >= 4 ? Math.max(10, 120 - (levelNumber - 4) * 10) : null;
+    lvl >= 4 ? Math.max(10, 120 - (lvl - 4) * 10) : null;
   return {
-    snakeHp: wordsAndRounds,
-    wordsCount: wordsAndRounds,
+    snakeHp,
+    wordsCount,
     timeLimitSec,
   };
 }
