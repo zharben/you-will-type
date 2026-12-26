@@ -2,6 +2,7 @@ import {
   CANT_MOVE,
   DIE_ANIM_DURATION_SEC,
   DIRECTION_OFFSETS,
+  INITIAL_PLAYER_HP,
   LETTERS,
   MIXED_SAFE,
   MODE_LABELS,
@@ -52,14 +53,22 @@ import {
 } from './types';
 import {
   createIdleWarRoomState,
+  getLevelNumberFromMapId,
+  getSnakeDuelConfig,
   startWarRoom,
   submitWarRoomResponse,
+  tickWarRoomTimer,
   type WarRoomCheckResult,
 } from './warRoom';
 import {
+  backspaceWordSearch,
+  clearWordSearchSelection,
   createIdleWordSearchState,
+  moveWordSearchCursor,
   startWordSearch,
   submitWordSearchSelection,
+  typeWordSearchChar,
+  type WordSearchKeyResult,
   type WordSearchSubmitResult,
 } from './wordSearch';
 
@@ -474,6 +483,14 @@ export class GameEngine {
   public update(dtSec: number): void {
     const dt = Math.min(Math.max(dtSec, 0), 0.1);
 
+    // Tick War Room countdown timer when fighting a snake on timed levels (levels 4+)
+    if (this.atWar && this.warRoom.active && tickWarRoomTimer(this.warRoom, dt)) {
+      this.atWar = false;
+      this.callbacks.onSfx?.('fail');
+      this.callbacks.onWarRoomChange?.(this.warRoom);
+      this.finishGame(false);
+    }
+
     // Animate idle phases
     this.player.animPhase = (this.player.animPhase + dt * 4) % 1;
     for (const slot of this.letters) {
@@ -638,10 +655,19 @@ export class GameEngine {
   }
 
   private openWarRoom(snake: WorldEntity): void {
+    const levelNumber = getLevelNumberFromMapId(this.currentMap.id);
+    const duel = getSnakeDuelConfig(levelNumber);
     this.callbacks.onSfx?.('snake');
     this.gameIsRunning = false;
     this.atWar = true;
-    this.warRoom = startWarRoom(snake.id, this.rng);
+    this.warRoom = startWarRoom(
+      snake.id,
+      this.rng,
+      INITIAL_PLAYER_HP,
+      duel.snakeHp,
+      duel.wordsCount,
+      duel.timeLimitSec,
+    );
     this.callbacks.onWarRoomChange?.(this.warRoom);
   }
 
@@ -653,7 +679,7 @@ export class GameEngine {
 
   public appendWarRoomChar(ch: string): void {
     if (!this.atWar || !this.warRoom.active) return;
-    if (this.warRoom.inputText.length >= 48) return;
+    if (this.warRoom.inputText.length >= 80) return;
     this.warRoom.inputText += ch;
     this.callbacks.onWarRoomChange?.(this.warRoom);
   }
@@ -792,6 +818,50 @@ export class GameEngine {
     this.callbacks.onWordSearchChange?.(this.wordSearch);
   }
 
+  public moveWordSearchCursor(dRow: number, dCol: number): boolean {
+    if (!this.atWordSearch || !this.wordSearch.active) return false;
+    const moved = moveWordSearchCursor(this.wordSearch, dRow, dCol);
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+    return moved;
+  }
+
+  public backspaceWordSearch(): boolean {
+    if (!this.atWordSearch || !this.wordSearch.active) return false;
+    const changed = backspaceWordSearch(this.wordSearch);
+    if (changed) {
+      this.callbacks.onWordSearchChange?.(this.wordSearch);
+    }
+    return changed;
+  }
+
+  public clearWordSearchSelection(): void {
+    if (!this.atWordSearch || !this.wordSearch.active) return;
+    clearWordSearchSelection(this.wordSearch);
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+  }
+
+  public typeWordSearchKey(rawChar: string): WordSearchKeyResult {
+    if (!this.atWordSearch || !this.wordSearch.active) {
+      return { accepted: false, matched: false, word: null, completed: false };
+    }
+
+    const result = typeWordSearchChar(this.wordSearch, rawChar);
+    if (result.matched) {
+      this.callbacks.onSfx?.(result.completed ? 'win' : 'enter');
+    } else if (result.accepted) {
+      this.callbacks.onSfx?.('jump');
+    } else {
+      this.callbacks.onSfx?.('fail');
+    }
+
+    if (result.completed) {
+      this.unlockPendingGate();
+    } else {
+      this.callbacks.onWordSearchChange?.(this.wordSearch);
+    }
+    return result;
+  }
+
   public submitWordSearch(start: GridCoord, end: GridCoord): WordSearchSubmitResult {
     if (!this.atWordSearch || !this.wordSearch.active) {
       return { matched: false, word: null, completed: false };
@@ -805,43 +875,47 @@ export class GameEngine {
     }
 
     if (result.completed) {
-      const gate = this.gates.find((g) => g.id === this.wordSearch.gateId);
-      if (gate) {
-        gate.unlocked = true;
-        this.terrain.set(cellKey(gate.x, gate.y), TILE_GATE_OPEN);
-        this.rebuildSortedTiles();
-        const px = hexToPixel(gate.x, gate.y);
-        this.spawnPopup('GATE OPEN!', '#fbf236', px.x + 10, px.y - 10);
-      }
-
-      const dir = this.pendingGateDirection;
-      this.pendingGateDirection = null;
-      this.atWordSearch = false;
-      this.gameIsRunning = true;
-      this.callbacks.onWordSearchChange?.(this.wordSearch);
-
-      // Step smoothly onto the newly opened gate tile
-      if (dir) {
-        const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === dir)!;
-        this.player.frame = dirMeta.frame;
-        this.player.flipH = dirMeta.flipH;
-        const startPx = hexToPixel(this.player.x, this.player.y);
-        this.moveAnim = {
-          direction: dir,
-          elapsed: 0,
-          duration: MOVE_ANIM_DURATION_SEC,
-          startPixelX: startPx.x,
-          startPixelY: startPx.y,
-        };
-      } else {
-        this.checkLetters();
-        this.turnStartMs = this.nowMs();
-      }
+      this.unlockPendingGate();
     } else {
       this.callbacks.onWordSearchChange?.(this.wordSearch);
     }
 
     return result;
+  }
+
+  private unlockPendingGate(): void {
+    const gate = this.gates.find((g) => g.id === this.wordSearch.gateId);
+    if (gate) {
+      gate.unlocked = true;
+      this.terrain.set(cellKey(gate.x, gate.y), TILE_GATE_OPEN);
+      this.rebuildSortedTiles();
+      const px = hexToPixel(gate.x, gate.y);
+      this.spawnPopup('GATE OPEN!', '#fbf236', px.x + 10, px.y - 10);
+    }
+
+    const dir = this.pendingGateDirection;
+    this.pendingGateDirection = null;
+    this.atWordSearch = false;
+    this.gameIsRunning = true;
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+
+    // Step smoothly onto the newly opened gate tile
+    if (dir) {
+      const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === dir)!;
+      this.player.frame = dirMeta.frame;
+      this.player.flipH = dirMeta.flipH;
+      const startPx = hexToPixel(this.player.x, this.player.y);
+      this.moveAnim = {
+        direction: dir,
+        elapsed: 0,
+        duration: MOVE_ANIM_DURATION_SEC,
+        startPixelX: startPx.x,
+        startPixelY: startPx.y,
+      };
+    } else {
+      this.checkLetters();
+      this.turnStartMs = this.nowMs();
+    }
   }
 
   public cancelWordSearch(): void {

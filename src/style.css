@@ -297,12 +297,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.ws-cell:hover {
-  border-color: var(--border-cyan);
+  position: relative;
 }
 
 .ws-cell.ws-found {
@@ -311,16 +306,29 @@ body {
   border-color: #6abe30;
 }
 
-.ws-cell.ws-preview {
-  background: #4d4518;
-  color: #fff6a8;
+.ws-cell.ws-active {
+  background: #6c5716;
+  color: #fff8b8;
   border-color: var(--border-gold);
+  z-index: 1;
 }
 
-.ws-cell.ws-start {
-  background: #73601a;
+.ws-cell.ws-cursor {
+  outline: 2px solid var(--border-cyan);
+  outline-offset: -1px;
+  background-color: #204c63;
   color: #ffffff;
-  border-color: #ffffff;
+  z-index: 2;
+}
+
+.ws-cell.ws-active.ws-cursor {
+  background-color: #8f7219;
+  outline-color: #ffffff;
+}
+
+.ws-cell.ws-found.ws-cursor {
+  background-color: #3e7a33;
+  outline-color: var(--border-cyan);
 }
 
 .ws-sidebar {
@@ -1108,6 +1116,12 @@ body {
 }
 .war-timer-val {
   color: var(--text-white);
+}
+.war-timer-pill.timer-warning .war-timer-val {
+  color: #fbf236;
+}
+.war-timer-pill.timer-danger .war-timer-val {
+  color: #ff6b78;
 }
 
 /* GAME OVER SCENE */

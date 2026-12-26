@@ -9,13 +9,11 @@ import {
   GameMode,
   type GameOverSummary,
   type GameSettings,
-  type GridCoord,
   type SceneName,
   type WarRoomState,
   type WordSearchState,
 } from './game/types';
 import { normalizeWarText } from './game/warRoom';
-import { getLineCells } from './game/wordSearch';
 import { VirtualKeyboard, type VirtualKeyboardLayout } from './ui/virtualKeyboard';
 
 const SETTINGS_KEY = 'you-will-type:settings:v1';
@@ -137,6 +135,8 @@ class YouWillTypeApp {
   private warWords = document.getElementById('war-words')!;
   private warInput = document.getElementById('war-input') as HTMLInputElement;
   private warMessage = document.getElementById('war-message')!;
+  private warTimerPill = document.getElementById('war-timer-pill')!;
+  private warTimerVal = document.getElementById('war-timer-val')!;
   private btnWarSubmit = document.getElementById('btn-war-submit')!;
 
   private wsModal = document.getElementById('wordsearch-modal')!;
@@ -148,9 +148,8 @@ class YouWillTypeApp {
   private btnWsCancel = document.getElementById('btn-ws-cancel')!;
   private wsCellEls: HTMLElement[][] = [];
   private wsRenderedGateId: string | null = null;
-  private wsStartCell: GridCoord | null = null;
-  private wsDragging = false;
-  private wsPreviewEls: HTMLElement[] = [];
+  private wsCursorEl: HTMLElement | null = null;
+  private wsActiveEls: HTMLElement[] = [];
 
   private sceneGameOver = document.getElementById('scene-gameover')!;
   private goWinWrap = document.getElementById('gameover-win')!;
@@ -243,6 +242,7 @@ class YouWillTypeApp {
       if (this.scene === 'game') {
         this.engine.update(dt);
         this.syncHudValues();
+        this.syncWarRoomTimer();
       }
 
       this.renderer?.render(this.scene, this.engine, now / 1000, dt);
@@ -582,6 +582,22 @@ class YouWillTypeApp {
     }
   }
 
+  private syncWarRoomTimer(): void {
+    const wr = this.engine.warRoom;
+    if (!wr.active) return;
+    if (wr.timeRemainingSec === null) {
+      this.warTimerVal.textContent = 'UNLIMITED';
+      this.warTimerPill.classList.remove('timer-warning', 'timer-danger');
+      return;
+    }
+    const secs = Math.ceil(wr.timeRemainingSec);
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    this.warTimerVal.textContent = `${mins}:${String(rem).padStart(2, '0')} (${secs}S)`;
+    this.warTimerPill.classList.toggle('timer-warning', secs <= 30 && secs > 10);
+    this.warTimerPill.classList.toggle('timer-danger', secs <= 10);
+  }
+
   private syncWarRoomUI(state: WarRoomState): void {
     if (!state.active) {
       this.warModal.classList.add('hidden');
@@ -637,6 +653,7 @@ class YouWillTypeApp {
 
     this.warMessage.textContent = state.message;
     this.warMessage.className = `war-message msg-${state.messageKind}`;
+    this.syncWarRoomTimer();
 
     this.syncVirtualKeyboardVisibility();
     if (!this.vkb.isVisible()) {
@@ -644,48 +661,22 @@ class YouWillTypeApp {
     }
   }
 
-  private clearWordSearchPreview(): void {
-    for (const el of this.wsPreviewEls) {
-      el.classList.remove('ws-preview', 'ws-start');
+  private clearWordSearchDynamicClasses(): void {
+    if (this.wsCursorEl) {
+      this.wsCursorEl.classList.remove('ws-cursor');
+      this.wsCursorEl = null;
     }
-    this.wsPreviewEls = [];
-  }
-
-  private updateWordSearchPreview(start: GridCoord, end: GridCoord | null): void {
-    this.clearWordSearchPreview();
-    const startEl = this.wsCellEls[start.row]?.[start.col];
-    if (startEl) {
-      startEl.classList.add('ws-start');
-      this.wsPreviewEls.push(startEl);
+    for (const el of this.wsActiveEls) {
+      el.classList.remove('ws-active');
     }
-    if (!end) return;
-    const line = getLineCells(start, end);
-    if (!line) return;
-    for (const c of line) {
-      const el = this.wsCellEls[c.row]?.[c.col];
-      if (el) {
-        el.classList.add('ws-preview');
-        this.wsPreviewEls.push(el);
-      }
-    }
-  }
-
-  private getWordSearchCellFromPoint(clientX: number, clientY: number): GridCoord | null {
-    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
-    if (!el || !el.classList.contains('ws-cell')) return null;
-    const row = Number(el.dataset.row);
-    const col = Number(el.dataset.col);
-    if (Number.isNaN(row) || Number.isNaN(col)) return null;
-    return { row, col };
+    this.wsActiveEls = [];
   }
 
   private syncWordSearchUI(state: WordSearchState): void {
     if (!state.active) {
       this.wsModal.classList.add('hidden');
       this.wsRenderedGateId = null;
-      this.wsStartCell = null;
-      this.wsDragging = false;
-      this.clearWordSearchPreview();
+      this.clearWordSearchDynamicClasses();
       if (this.scene === 'game' && !this.engine.atWar) {
         this.gameHud.classList.remove('hidden');
       }
@@ -707,9 +698,7 @@ class YouWillTypeApp {
     // Rebuild grid DOM only when opening a new gate challenge (smooth on 35×35!)
     if (this.wsRenderedGateId !== state.gateId) {
       this.wsRenderedGateId = state.gateId;
-      this.wsStartCell = null;
-      this.wsDragging = false;
-      this.clearWordSearchPreview();
+      this.clearWordSearchDynamicClasses();
       this.wsGrid.innerHTML = '';
       this.wsGrid.style.setProperty('--ws-size', String(state.gridSize));
       const cellPx =
@@ -734,11 +723,8 @@ class YouWillTypeApp {
       for (let r = 0; r < state.gridSize; r++) {
         const rowEls: HTMLElement[] = [];
         for (let c = 0; c < state.gridSize; c++) {
-          const cell = document.createElement('button');
-          cell.type = 'button';
+          const cell = document.createElement('div');
           cell.className = 'ws-cell';
-          cell.dataset.row = String(r);
-          cell.dataset.col = String(c);
           cell.textContent = state.grid[r][c];
           frag.appendChild(cell);
           rowEls.push(cell);
@@ -746,6 +732,22 @@ class YouWillTypeApp {
         this.wsCellEls.push(rowEls);
       }
       this.wsGrid.appendChild(frag);
+    }
+
+    // Highlight active typed sequence and current cursor cell
+    this.clearWordSearchDynamicClasses();
+    for (const c of state.activeCells) {
+      const el = this.wsCellEls[c.row]?.[c.col];
+      if (el) {
+        el.classList.add('ws-active');
+        this.wsActiveEls.push(el);
+      }
+    }
+    const curEl = this.wsCellEls[state.cursor.row]?.[state.cursor.col];
+    if (curEl) {
+      curEl.classList.add('ws-cursor');
+      this.wsCursorEl = curEl;
+      curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     // Highlight found words on the grid
@@ -773,6 +775,9 @@ class YouWillTypeApp {
 
     if (this.scene === 'game') {
       if (this.engine.atWordSearch) {
+        if (/^[a-z]$/i.test(ch)) {
+          this.engine.typeWordSearchKey(ch);
+        }
         return;
       }
       if (this.engine.atWar) {
@@ -830,11 +835,15 @@ class YouWillTypeApp {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     this.audio.unlock();
 
-    // Escape cancels word search or returns to menu (browser equivalent of Godot quit)
+    // Escape clears in-progress word search selection, exits word search, or returns to menu
     if (e.key === 'Escape') {
       e.preventDefault();
       if (this.scene === 'game' && this.engine.atWordSearch) {
-        this.engine.cancelWordSearch();
+        if (this.engine.wordSearch.typedPrefix.length > 0) {
+          this.engine.clearWordSearchSelection();
+        } else {
+          this.engine.cancelWordSearch();
+        }
         this.audio.playSfx('enter');
       } else if (this.scene === 'game' || this.scene === 'briefing' || this.scene === 'ready') {
         this.enterMenu(false);
@@ -886,6 +895,25 @@ class YouWillTypeApp {
 
     if (this.scene === 'game') {
       if (this.engine.atWordSearch) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this.engine.moveWordSearchCursor(-1, 0);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this.engine.moveWordSearchCursor(1, 0);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.engine.moveWordSearchCursor(0, -1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.engine.moveWordSearchCursor(0, 1);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          this.engine.backspaceWordSearch();
+        } else if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+          e.preventDefault();
+          this.engine.typeWordSearchKey(e.key);
+        }
         return;
       }
       if (this.engine.atWar) {
@@ -1046,58 +1074,11 @@ class YouWillTypeApp {
       this.engine.submitWarRoom();
     });
 
-    // Word Search controls (supports both click-start/click-end and pointer drag!)
+    // Word Search close button (grid interaction is keyboard-driven)
     this.btnWsCancel.addEventListener('click', () => {
       this.audio.unlock();
       this.engine.cancelWordSearch();
       this.audio.playSfx('enter');
-    });
-
-    this.wsGrid.addEventListener('pointerdown', (e) => {
-      if (!this.engine.atWordSearch) return;
-      const cell = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
-      if (!cell) return;
-      e.preventDefault();
-      this.audio.unlock();
-
-      if (this.wsStartCell && (this.wsStartCell.row !== cell.row || this.wsStartCell.col !== cell.col)) {
-        // Second click completes a two-click selection!
-        const start = this.wsStartCell;
-        const line = getLineCells(start, cell);
-        if (line) {
-          this.wsStartCell = null;
-          this.wsDragging = false;
-          this.clearWordSearchPreview();
-          this.engine.submitWordSearch(start, cell);
-          return;
-        }
-      }
-
-      this.wsStartCell = cell;
-      this.wsDragging = true;
-      this.updateWordSearchPreview(cell, cell);
-    });
-
-    this.wsGrid.addEventListener('pointermove', (e) => {
-      if (!this.engine.atWordSearch || !this.wsStartCell) return;
-      const cell = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
-      if (!cell) return;
-      this.updateWordSearchPreview(this.wsStartCell, cell);
-    });
-
-    window.addEventListener('pointerup', (e) => {
-      if (!this.wsDragging || !this.wsStartCell) return;
-      this.wsDragging = false;
-      const end = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
-      if (!end) return;
-      // If pointerup happened on a different cell than pointerdown, submit as a drag!
-      if (end.row !== this.wsStartCell.row || end.col !== this.wsStartCell.col) {
-        const start = this.wsStartCell;
-        this.wsStartCell = null;
-        this.clearWordSearchPreview();
-        this.engine.submitWordSearch(start, end);
-      }
-      // If released on the same cell, keep wsStartCell active for two-click selection!
     });
 
     // Game Over controls

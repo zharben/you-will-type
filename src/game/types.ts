@@ -100,6 +100,10 @@ export interface WordSearchState {
   words: WordSearchWord[];
   foundCount: number;
   totalWords: number;
+  cursor: GridCoord;
+  anchor: GridCoord | null;
+  typedPrefix: string;
+  activeCells: GridCoord[];
   message: string;
   messageKind: 'info' | 'correct' | 'wrong';
 }
@@ -118,6 +122,9 @@ export interface WarRoomState {
   messageKind: 'info' | 'correct' | 'wrong';
   playerAlive: boolean;
   roundNumber: number;
+  wordsCount: number;
+  timeLimitSec: number | null;
+  timeRemainingSec: number | null;
 }
 
 export interface HighScoreEntry {

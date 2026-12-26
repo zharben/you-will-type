@@ -36,8 +36,18 @@ import {
 } from '../game/highScores';
 import { LEVEL1_TILE_DATA, LEVEL2_TILE_DATA, PLAYABLE_MAPS } from '../game/maps';
 import { GameMode } from '../game/types';
-import { startWarRoom, submitWarRoomResponse } from '../game/warRoom';
-import { startWordSearch, submitWordSearchSelection } from '../game/wordSearch';
+import {
+  getSnakeDuelConfig,
+  startWarRoom,
+  submitWarRoomResponse,
+  tickWarRoomTimer,
+} from '../game/warRoom';
+import {
+  backspaceWordSearch,
+  moveWordSearchCursor,
+  startWordSearch,
+  typeWordSearchChar,
+} from '../game/wordSearch';
 
 function createMemoryStorage(): ScoreStorage {
   const data = new Map<string, string>();
@@ -523,6 +533,85 @@ describe('War Room Combat', () => {
     expect(state.playerAlive).toBe(false);
     expect(state.active).toBe(false);
   });
+
+  it('scales words, rounds, and countdown timer across levels 1–9', () => {
+    expect(getSnakeDuelConfig(1)).toEqual({ snakeHp: 1, wordsCount: 1, timeLimitSec: null });
+    expect(getSnakeDuelConfig(2)).toEqual({ snakeHp: 2, wordsCount: 2, timeLimitSec: null });
+    expect(getSnakeDuelConfig(3)).toEqual({ snakeHp: 3, wordsCount: 3, timeLimitSec: null });
+    expect(getSnakeDuelConfig(4)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 120 });
+    expect(getSnakeDuelConfig(5)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 110 });
+    expect(getSnakeDuelConfig(6)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 100 });
+    expect(getSnakeDuelConfig(7)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 90 });
+    expect(getSnakeDuelConfig(8)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 80 });
+    expect(getSnakeDuelConfig(9)).toEqual({ snakeHp: 4, wordsCount: 4, timeLimitSec: 70 });
+
+    // Level 1: 1 word, 1 round defeats the snake immediately
+    const eng1 = new GameEngine({
+      rng: createDeterministicRng(5),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: true,
+    });
+    eng1.startNewGame('level1');
+    const visible1 = new Set(eng1.getVisibleLetters());
+    eng1.handleMoveKey(LETTERS.find((c) => !visible1.has(c))!);
+    expect(eng1.atWar).toBe(true);
+    expect(eng1.warRoom.snakeHp).toBe(1);
+    expect(eng1.warRoom.currentWords).toHaveLength(1);
+    expect(eng1.warRoom.timeLimitSec).toBeNull();
+    eng1.setWarRoomInput(eng1.warRoom.currentString);
+    expect(eng1.submitWarRoom()).toEqual({ outcome: 'player_won', correct: true });
+    expect(eng1.atWar).toBe(false);
+
+    // Level 2: 2 words per round, 2 rounds to defeat
+    const eng2 = new GameEngine({
+      rng: createDeterministicRng(6),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    eng2.startNewGame('level2');
+    const snake2 = eng2.snakes[0];
+    const adj2 = getNeighbors(snake2.x, snake2.y).find((n) => !CANT_MOVE.has(eng2.getCell(n.x, n.y)))!;
+    eng2.player.x = adj2.x;
+    eng2.player.y = adj2.y;
+    (eng2 as unknown as { checkSnakes: () => void }).checkSnakes();
+    expect(eng2.atWar).toBe(true);
+    expect(eng2.warRoom.snakeHp).toBe(2);
+    expect(eng2.warRoom.currentWords).toHaveLength(2);
+    expect(eng2.warRoom.timeLimitSec).toBeNull();
+    eng2.setWarRoomInput(eng2.warRoom.currentString);
+    expect(eng2.submitWarRoom()).toEqual({ outcome: 'continue', correct: true });
+    expect(eng2.warRoom.currentWords).toHaveLength(2);
+    eng2.setWarRoomInput(eng2.warRoom.currentString);
+    expect(eng2.submitWarRoom()).toEqual({ outcome: 'player_won', correct: true });
+
+    // Level 4: 4 words, 4 rounds, 120s timer
+    const eng4 = new GameEngine({
+      rng: createDeterministicRng(8),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    eng4.startNewGame('level4');
+    const snake4 = eng4.snakes[0];
+    const adj4 = getNeighbors(snake4.x, snake4.y).find((n) => !CANT_MOVE.has(eng4.getCell(n.x, n.y)))!;
+    eng4.player.x = adj4.x;
+    eng4.player.y = adj4.y;
+    (eng4 as unknown as { checkSnakes: () => void }).checkSnakes();
+    expect(eng4.atWar).toBe(true);
+    expect(eng4.warRoom.snakeHp).toBe(4);
+    expect(eng4.warRoom.currentWords).toHaveLength(4);
+    expect(eng4.warRoom.timeLimitSec).toBe(120);
+    expect(eng4.warRoom.timeRemainingSec).toBe(120);
+
+    // Timer expiry ends the game as a loss
+    const timedState = startWarRoom('snake_t', createDeterministicRng(1), 3, 4, 4, 70);
+    expect(tickWarRoomTimer(timedState, 69)).toBe(false);
+    expect(timedState.timeRemainingSec).toBe(1);
+    expect(timedState.active).toBe(true);
+    expect(tickWarRoomTimer(timedState, 2)).toBe(true);
+    expect(timedState.timeRemainingSec).toBe(0);
+    expect(timedState.active).toBe(false);
+    expect(timedState.playerAlive).toBe(false);
+  });
 });
 
 describe('High Scores Persistence', () => {
@@ -546,7 +635,7 @@ describe('High Scores Persistence', () => {
 });
 
 describe('Word Search Gate Challenges', () => {
-  it('generates valid N×N word search grids from WORDS_BANK for levels 4–9', () => {
+  it('generates valid N×N word search grids from WORDS_BANK and solves via keyboard controls', () => {
     const bankUpper = new Set(WORDS_BANK.map((w) => w.toUpperCase()));
     for (const size of [10, 15, 20, 25, 30, 35]) {
       const state = startWordSearch('gate_0', size, createDeterministicRng(size * 13));
@@ -556,6 +645,11 @@ describe('Word Search Gate Challenges', () => {
         expect(row).toHaveLength(size);
       }
       expect(state.words.length).toBeGreaterThanOrEqual(5);
+      expect(state.cursor).toEqual({ row: 0, col: 0 });
+
+      // Cursor clamps cleanly to grid bounds
+      moveWordSearchCursor(state, -1, -1);
+      expect(state.cursor).toEqual({ row: 0, col: 0 });
 
       for (const w of state.words) {
         expect(bankUpper.has(w.word)).toBe(true);
@@ -563,21 +657,56 @@ describe('Word Search Gate Challenges', () => {
         expect(spelled).toBe(w.word);
       }
 
-      // Verify selecting every placed word (alternating forward & reversed) completes the puzzle
+      // Navigate with arrow-style cursor deltas and type every hidden word letter by letter
       for (let i = 0; i < state.words.length; i++) {
         const w = state.words[i];
-        const first = i % 2 === 0 ? w.cells[0] : w.cells[w.cells.length - 1];
-        const last = i % 2 === 0 ? w.cells[w.cells.length - 1] : w.cells[0];
-        const res = submitWordSearchSelection(state, first, last);
-        expect(res.matched).toBe(true);
-        expect(res.word).toBe(w.word);
-        expect(res.completed).toBe(i === state.words.length - 1);
+        const target = w.cells[0];
+        while (state.cursor.row < target.row) moveWordSearchCursor(state, 1, 0);
+        while (state.cursor.row > target.row) moveWordSearchCursor(state, -1, 0);
+        while (state.cursor.col < target.col) moveWordSearchCursor(state, 0, 1);
+        while (state.cursor.col > target.col) moveWordSearchCursor(state, 0, -1);
+        expect(state.cursor).toEqual(target);
+
+        for (let ci = 0; ci < w.word.length; ci++) {
+          const res = typeWordSearchChar(state, w.word[ci]);
+          expect(res.accepted).toBe(true);
+          if (ci < w.word.length - 1) {
+            expect(res.matched).toBe(false);
+            expect(state.activeCells.length).toBe(ci + 1);
+          } else {
+            expect(res.matched).toBe(true);
+            expect(res.word).toBe(w.word);
+            expect(res.completed).toBe(i === state.words.length - 1);
+          }
+        }
       }
       expect(state.active).toBe(false);
     }
   });
 
-  it('triggers a 10×10 word search when entering a locked gate on level4 and unlocks it on completion', () => {
+  it('supports backspace undo and clears partial word when moving with arrow keys', () => {
+    const state = startWordSearch('gate_kb', 10, createDeterministicRng(55));
+    const word = state.words[0];
+    state.cursor = { ...word.cells[0] };
+
+    expect(typeWordSearchChar(state, word.word[0]).accepted).toBe(true);
+    expect(typeWordSearchChar(state, word.word[1]).accepted).toBe(true);
+    expect(state.typedPrefix).toBe(word.word.slice(0, 2));
+    expect(state.activeCells).toHaveLength(2);
+
+    // Backspace removes the last typed letter
+    expect(backspaceWordSearch(state)).toBe(true);
+    expect(state.typedPrefix).toBe(word.word[0]);
+    expect(state.activeCells).toHaveLength(1);
+
+    // Moving cursor cancels the partial word cleanly
+    moveWordSearchCursor(state, 0, state.cursor.col < 9 ? 1 : -1);
+    expect(state.typedPrefix).toBe('');
+    expect(state.anchor).toBeNull();
+    expect(state.activeCells).toHaveLength(0);
+  });
+
+  it('triggers a 10×10 word search when entering a locked gate on level4 and unlocks it on keyboard completion', () => {
     const engine = new GameEngine({
       rng: createDeterministicRng(77),
       nowMs: () => 1000,
@@ -622,7 +751,7 @@ describe('Word Search Gate Challenges', () => {
     expect(gate.unlocked).toBe(false);
     expect(engine.fails).toBe(0);
 
-    // Re-enter gate and solve the word search
+    // Re-enter gate and solve via arrow moves + typing
     const slotAgain = engine.letters.find((s) => {
       const dest = getNeighborCoord(engine.player.x, engine.player.y, s.direction);
       return dest.x === gate.x && dest.y === gate.y;
@@ -631,8 +760,16 @@ describe('Word Search Gate Challenges', () => {
     expect(engine.atWordSearch).toBe(true);
 
     for (const w of [...engine.wordSearch.words]) {
-      const res = engine.submitWordSearch(w.cells[0], w.cells[w.cells.length - 1]);
-      expect(res.matched).toBe(true);
+      const start = w.cells[0];
+      while (engine.wordSearch.cursor.row < start.row) engine.moveWordSearchCursor(1, 0);
+      while (engine.wordSearch.cursor.row > start.row) engine.moveWordSearchCursor(-1, 0);
+      while (engine.wordSearch.cursor.col < start.col) engine.moveWordSearchCursor(0, 1);
+      while (engine.wordSearch.cursor.col > start.col) engine.moveWordSearchCursor(0, -1);
+
+      for (const ch of w.word) {
+        const res = engine.typeWordSearchKey(ch);
+        expect(res.accepted).toBe(true);
+      }
     }
 
     expect(engine.atWordSearch).toBe(false);

@@ -24,6 +24,13 @@ export interface WordSearchSubmitResult {
   completed: boolean;
 }
 
+export interface WordSearchKeyResult {
+  accepted: boolean;
+  matched: boolean;
+  word: string | null;
+  completed: boolean;
+}
+
 export function createIdleWordSearchState(): WordSearchState {
   return {
     active: false,
@@ -33,7 +40,11 @@ export function createIdleWordSearchState(): WordSearchState {
     words: [],
     foundCount: 0,
     totalWords: 0,
-    message: 'SELECT START AND END LETTERS',
+    cursor: { row: 0, col: 0 },
+    anchor: null,
+    typedPrefix: '',
+    activeCells: [],
+    message: 'USE ARROW KEYS TO MOVE · TYPE TO SELECT',
     messageKind: 'info',
   };
 }
@@ -185,9 +196,222 @@ export function startWordSearch(
     words: placedWords,
     foundCount: 0,
     totalWords: placedWords.length,
-    message: `FIND ALL ${placedWords.length} WORDS TO UNLOCK THE GATE`,
+    cursor: { row: 0, col: 0 },
+    anchor: null,
+    typedPrefix: '',
+    activeCells: [],
+    message: `ARROW KEYS: MOVE · TYPE A WORD TO SELECT (${placedWords.length} LEFT)`,
     messageKind: 'info',
   };
+}
+
+/**
+ * Finds all straight-line placements of `word` starting at `start` (in any of the 8 directions).
+ */
+function findWordPathFrom(
+  grid: string[][],
+  word: string,
+  start: GridCoord,
+): GridCoord[] | null {
+  const size = grid.length;
+  for (const [dr, dc] of ALL_DIRS) {
+    const endRow = start.row + dr * (word.length - 1);
+    const endCol = start.col + dc * (word.length - 1);
+    if (endRow < 0 || endRow >= size || endCol < 0 || endCol >= size) continue;
+    const coords: GridCoord[] = [];
+    let ok = true;
+    for (let i = 0; i < word.length; i++) {
+      const r = start.row + dr * i;
+      const c = start.col + dc * i;
+      if (grid[r][c] !== word[i]) {
+        ok = false;
+        break;
+      }
+      coords.push({ row: r, col: c });
+    }
+    if (ok) return coords;
+  }
+  return null;
+}
+
+/**
+ * Moves the keyboard cursor by `(dRow, dCol)`, clamped to the grid bounds.
+ * Moving away clears any in-progress typed prefix.
+ */
+export function moveWordSearchCursor(
+  state: WordSearchState,
+  dRow: number,
+  dCol: number,
+): boolean {
+  if (!state.active) return false;
+  const maxIdx = state.gridSize - 1;
+  const nextRow = Math.max(0, Math.min(maxIdx, state.cursor.row + dRow));
+  const nextCol = Math.max(0, Math.min(maxIdx, state.cursor.col + dCol));
+  const moved = nextRow !== state.cursor.row || nextCol !== state.cursor.col;
+
+  state.cursor = { row: nextRow, col: nextCol };
+
+  if (state.typedPrefix.length > 0) {
+    state.typedPrefix = '';
+    state.anchor = null;
+    state.activeCells = [];
+    state.message = `SELECTION CLEARED · ${state.totalWords - state.foundCount} LEFT`;
+    state.messageKind = 'info';
+  }
+  return moved;
+}
+
+/**
+ * Removes the last typed letter from the current in-progress word selection.
+ */
+export function backspaceWordSearch(state: WordSearchState): boolean {
+  if (!state.active || state.typedPrefix.length === 0 || !state.anchor) {
+    return false;
+  }
+
+  state.typedPrefix = state.typedPrefix.slice(0, -1);
+  if (state.typedPrefix.length === 0) {
+    state.cursor = { ...state.anchor };
+    state.anchor = null;
+    state.activeCells = [];
+    state.message = `SELECTION CLEARED · ${state.totalWords - state.foundCount} LEFT`;
+    state.messageKind = 'info';
+    return true;
+  }
+
+  for (const w of state.words) {
+    if (w.found || !w.word.startsWith(state.typedPrefix)) continue;
+    const path = findWordPathFrom(state.grid, w.word, state.anchor);
+    if (path) {
+      state.activeCells = path.slice(0, state.typedPrefix.length);
+      state.cursor = { ...state.activeCells[state.activeCells.length - 1] };
+      state.message = `TYPING: ${state.typedPrefix}_`;
+      state.messageKind = 'info';
+      return true;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Clears any in-progress typed selection without closing the word search.
+ */
+export function clearWordSearchSelection(state: WordSearchState): void {
+  if (state.anchor) {
+    state.cursor = { ...state.anchor };
+  }
+  state.typedPrefix = '';
+  state.anchor = null;
+  state.activeCells = [];
+  state.message = `ARROW KEYS: MOVE · TYPE A WORD TO SELECT (${state.totalWords - state.foundCount} LEFT)`;
+  state.messageKind = 'info';
+}
+
+/**
+ * Processes a typed letter at the current cursor (starting a word) or extending the
+ * active word selection from `anchor`.
+ * Once all letters of a hidden word are typed, the word is marked found.
+ */
+export function typeWordSearchChar(
+  state: WordSearchState,
+  rawChar: string,
+): WordSearchKeyResult {
+  if (!state.active || !/^[a-zA-Z]$/.test(rawChar)) {
+    return { accepted: false, matched: false, word: null, completed: false };
+  }
+
+  const ch = rawChar.toUpperCase();
+
+  // Starting a brand-new word at the current cursor position
+  if (state.typedPrefix.length === 0) {
+    const cursorChar = state.grid[state.cursor.row][state.cursor.col];
+    if (cursorChar !== ch) {
+      state.message = `CURSOR IS ON "${cursorChar}" · MOVE TO "${ch}"`;
+      state.messageKind = 'wrong';
+      return { accepted: false, matched: false, word: null, completed: false };
+    }
+
+    const matchingPaths: Array<{ word: WordSearchWord; path: GridCoord[] }> = [];
+    for (const w of state.words) {
+      if (w.found || !w.word.startsWith(ch)) continue;
+      // Check placed coordinates first, then any valid 8-dir occurrence starting here
+      const path =
+        w.cells[0]?.row === state.cursor.row && w.cells[0]?.col === state.cursor.col
+          ? w.cells
+          : findWordPathFrom(state.grid, w.word, state.cursor);
+      if (path) {
+        matchingPaths.push({ word: w, path });
+      }
+    }
+
+    if (matchingPaths.length === 0) {
+      state.message = `NO HIDDEN WORD STARTS AT "${ch}" HERE`;
+      state.messageKind = 'wrong';
+      return { accepted: false, matched: false, word: null, completed: false };
+    }
+
+    state.anchor = { ...state.cursor };
+    state.typedPrefix = ch;
+    state.activeCells = [{ ...state.cursor }];
+    state.message = `TYPING: ${state.typedPrefix}_`;
+    state.messageKind = 'info';
+    return { accepted: true, matched: false, word: null, completed: false };
+  }
+
+  // Continuing an in-progress word from `anchor`
+  const anchor = state.anchor!;
+  const candidate = state.typedPrefix + ch;
+
+  // Check for an exact completed word first
+  for (const w of state.words) {
+    if (w.found || w.word !== candidate) continue;
+    const path =
+      w.cells[0]?.row === anchor.row && w.cells[0]?.col === anchor.col
+        ? w.cells
+        : findWordPathFrom(state.grid, w.word, anchor);
+    if (!path) continue;
+
+    w.found = true;
+    w.cells = path;
+    state.foundCount = state.words.filter((item) => item.found).length;
+    state.cursor = { ...path[path.length - 1] };
+    state.anchor = null;
+    state.typedPrefix = '';
+    state.activeCells = [];
+
+    const completed = state.foundCount >= state.totalWords;
+    if (completed) {
+      state.active = false;
+      state.message = 'GATE UNLOCKED!';
+      state.messageKind = 'correct';
+    } else {
+      state.message = `FOUND "${w.word}"! ${state.totalWords - state.foundCount} LEFT`;
+      state.messageKind = 'correct';
+    }
+    return { accepted: true, matched: true, word: w.word, completed };
+  }
+
+  // Otherwise check if `candidate` is a valid prefix of an unfound word starting at `anchor`
+  for (const w of state.words) {
+    if (w.found || !w.word.startsWith(candidate)) continue;
+    const path =
+      w.cells[0]?.row === anchor.row && w.cells[0]?.col === anchor.col
+        ? w.cells
+        : findWordPathFrom(state.grid, w.word, anchor);
+    if (!path) continue;
+
+    state.typedPrefix = candidate;
+    state.activeCells = path.slice(0, candidate.length);
+    state.cursor = { ...state.activeCells[state.activeCells.length - 1] };
+    state.message = `TYPING: ${state.typedPrefix}_`;
+    state.messageKind = 'info';
+    return { accepted: true, matched: false, word: null, completed: false };
+  }
+
+  state.message = `"${ch}" DOESN'T MATCH · BACKSPACE OR ARROWS`;
+  state.messageKind = 'wrong';
+  return { accepted: false, matched: false, word: null, completed: false };
 }
 
 /**

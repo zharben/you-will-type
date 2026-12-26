@@ -28,7 +28,36 @@ export function createIdleWarRoomState(): WarRoomState {
     messageKind: 'info',
     playerAlive: true,
     roundNumber: 0,
+    wordsCount: SNAKE_WORDS_COUNT,
+    timeLimitSec: null,
+    timeRemainingSec: null,
   };
+}
+
+/**
+ * Returns the War Room difficulty configuration for a given 1-based level number:
+ * - Levels 1–4: words per round & snake HP (rounds) equal the level number
+ * - After level 4: stays at 4 words and 4 rounds
+ * - Levels 4+: countdown timer starts at 120s (level 4) and drops by 10s per level
+ */
+export function getSnakeDuelConfig(levelNumber: number): {
+  snakeHp: number;
+  wordsCount: number;
+  timeLimitSec: number | null;
+} {
+  const wordsAndRounds = Math.min(4, Math.max(1, levelNumber));
+  const timeLimitSec =
+    levelNumber >= 4 ? Math.max(10, 120 - (levelNumber - 4) * 10) : null;
+  return {
+    snakeHp: wordsAndRounds,
+    wordsCount: wordsAndRounds,
+    timeLimitSec,
+  };
+}
+
+export function getLevelNumberFromMapId(mapId: string): number {
+  const match = /^level(\d+)$/i.exec(mapId);
+  return match ? Math.max(1, Number(match[1])) : 1;
 }
 
 /**
@@ -55,6 +84,7 @@ export function startWarRoom(
   playerHp = INITIAL_PLAYER_HP,
   snakeHp = INITIAL_SNAKE_HP,
   wordsCount = SNAKE_WORDS_COUNT,
+  timeLimitSec: number | null = null,
 ): WarRoomState {
   const words = pickUniqueWords(wordsCount, rng);
   return {
@@ -71,7 +101,27 @@ export function startWarRoom(
     messageKind: 'info',
     playerAlive: true,
     roundNumber: 1,
+    wordsCount,
+    timeLimitSec,
+    timeRemainingSec: timeLimitSec,
   };
+}
+
+/**
+ * Advances the War Room countdown timer by `dtSec` seconds.
+ * Returns `true` if the timer expired on this tick.
+ */
+export function tickWarRoomTimer(state: WarRoomState, dtSec: number): boolean {
+  if (!state.active || state.timeRemainingSec === null) return false;
+  state.timeRemainingSec = Math.max(0, state.timeRemainingSec - Math.max(0, dtSec));
+  if (state.timeRemainingSec <= 0) {
+    state.playerAlive = false;
+    state.active = false;
+    state.message = "TIME'S UP!";
+    state.messageKind = 'wrong';
+    return true;
+  }
+  return false;
 }
 
 export function normalizeWarText(text: string): string {
@@ -89,7 +139,7 @@ export function normalizeWarText(text: string): string {
 export function submitWarRoomResponse(
   state: WarRoomState,
   rng: () => number = Math.random,
-  wordsCount = SNAKE_WORDS_COUNT,
+  wordsCount = state.wordsCount,
 ): WarRoomCheckResult {
   if (!state.active) {
     return { outcome: 'continue', correct: false };
