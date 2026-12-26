@@ -45,6 +45,7 @@ import {
 import { getNextMap, LEVEL1_TILE_DATA, LEVEL2_TILE_DATA, PLAYABLE_MAPS } from '../game/maps';
 import { GameMode } from '../game/types';
 import {
+  autoAdvanceWarInput,
   getSnakeDuelConfig,
   startWarRoom,
   submitWarRoomResponse,
@@ -681,6 +682,101 @@ describe('War Room Combat', () => {
     expect(timedState.timeRemainingSec).toBe(0);
     expect(timedState.active).toBe(false);
     expect(timedState.playerAlive).toBe(false);
+  });
+
+  it('auto-advances to the next word after typing a full non-final word without pressing space', () => {
+    const words = ['cat', 'dog', 'bird'];
+    // Typing forward through word 1 inserts a trailing space automatically
+    expect(autoAdvanceWarInput('ca', 'cat', words)).toBe('cat ');
+    // Typing forward through word 2 inserts a trailing space automatically
+    expect(autoAdvanceWarInput('cat do', 'cat dog', words)).toBe('cat dog ');
+    // Final word does not add a trailing space
+    expect(autoAdvanceWarInput('cat dog bir', 'cat dog bird', words)).toBe('cat dog bird');
+    // Deleting back with Backspace does NOT re-insert the space
+    expect(autoAdvanceWarInput('cat ', 'cat', words)).toBe('cat');
+    // Partial words stay untouched
+    expect(autoAdvanceWarInput('c', 'ca', words)).toBe('ca');
+    // Engine integration via appendWarRoomChar on level2 (2 words)
+    const engine = new GameEngine({
+      rng: createDeterministicRng(17),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level2');
+    const snake = engine.snakes[0];
+    const adj = getNeighbors(snake.x, snake.y).find((n) => !CANT_MOVE.has(engine.getCell(n.x, n.y)))!;
+    engine.player.x = adj.x;
+    engine.player.y = adj.y;
+    (engine as unknown as { checkSnakes: () => void }).checkSnakes();
+    const [w1, w2] = engine.warRoom.currentWords;
+    for (const ch of w1) {
+      engine.appendWarRoomChar(ch);
+    }
+    expect(engine.warRoom.inputText).toBe(`${w1} `);
+    for (const ch of w2) {
+      engine.appendWarRoomChar(ch);
+    }
+    expect(engine.warRoom.inputText).toBe(`${w1} ${w2}`);
+  });
+
+  it('awards a snake trophy per victory and upgrades the crown every 3 snakes defeated', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(61),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level1'); // 1 word, 1 round per snake, 4 snakes on map
+    expect(engine.snakeTrophies).toBe(0);
+    expect(engine.crownTier).toBe(0);
+
+    const defeatSnakeAt = (idx: number) => {
+      const snake = engine.snakes[idx];
+      const adj = getNeighbors(snake.x, snake.y).find((n) => !CANT_MOVE.has(engine.getCell(n.x, n.y)))!;
+      engine.player.x = adj.x;
+      engine.player.y = adj.y;
+      (engine as unknown as { checkSnakes: () => void }).checkSnakes();
+      expect(engine.atWar).toBe(true);
+      engine.setWarRoomInput(engine.warRoom.currentString);
+      expect(engine.submitWarRoom().outcome).toBe('player_won');
+    };
+
+    defeatSnakeAt(0);
+    expect(engine.snakeTrophies).toBe(1);
+    expect(engine.crownTier).toBe(0);
+
+    defeatSnakeAt(1);
+    expect(engine.snakeTrophies).toBe(2);
+    expect(engine.crownTier).toBe(0);
+
+    defeatSnakeAt(2);
+    expect(engine.snakeTrophies).toBe(3);
+    expect(engine.crownTier).toBe(1);
+
+    // Carrying progress across islands upgrades crown further at 6 snakes
+    engine.startNewGame('level2', true);
+    expect(engine.snakeTrophies).toBe(3);
+    expect(engine.crownTier).toBe(1);
+
+    for (let i = 0; i < 3; i++) {
+      const snake = engine.snakes[i];
+      const adj = getNeighbors(snake.x, snake.y).find((n) => !CANT_MOVE.has(engine.getCell(n.x, n.y)))!;
+      engine.player.x = adj.x;
+      engine.player.y = adj.y;
+      (engine as unknown as { checkSnakes: () => void }).checkSnakes();
+      // Level 2 requires 2 rounds
+      engine.setWarRoomInput(engine.warRoom.currentString);
+      expect(engine.submitWarRoom().outcome).toBe('continue');
+      engine.setWarRoomInput(engine.warRoom.currentString);
+      expect(engine.submitWarRoom().outcome).toBe('player_won');
+    }
+
+    expect(engine.snakeTrophies).toBe(6);
+    expect(engine.crownTier).toBe(2);
+
+    // Fresh run resets trophies and crown
+    engine.startNewGame('level1', false);
+    expect(engine.snakeTrophies).toBe(0);
+    expect(engine.crownTier).toBe(0);
   });
 });
 

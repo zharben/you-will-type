@@ -3,6 +3,7 @@ import {
   UNIT_H,
   UNIT_W,
 } from './constants';
+import { drawPixelCrown } from './crownRenderer';
 import {
   FOREST_GROUND_Y,
   FOREST_H,
@@ -24,6 +25,7 @@ export function renderForestRunScene(
   state: ForestRunState,
   playerColorTier: number,
   timeSec: number,
+  crownTier = 0,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -205,6 +207,11 @@ export function renderForestRunScene(
   }
   ctx.restore();
 
+  // Draw earned crown perched above the runner's head
+  if (crownTier > 0) {
+    drawPixelCrown(ctx, px + 20, py + 4, crownTier, 1.55, timeSec);
+  }
+
   // 6.5. Front half of smoke puffs billowing around the player as they leap through!
   for (let i = 1; i < state.smokeParticles.length; i += 2) {
     drawSmokeParticle(ctx, state.smokeParticles[i]);
@@ -277,20 +284,20 @@ function drawFlamingLetter(ctx: CanvasRenderingContext2D, letter: ForestFlamingL
   ctx.fillStyle = '#fff176';
   ctx.fillRect(x - 7, baseY - 14, 14, 12);
 
-  // High-contrast letter badge right inside the flame so the glyph is unmistakable
-  ctx.fillStyle = '#1b1420';
-  ctx.fillRect(x - 11, baseY - 32, 22, 22);
+  // High-contrast enlarged letter badge right inside the flame so the glyph is unmistakable
+  ctx.fillStyle = '#120d16';
+  ctx.fillRect(x - 13, baseY - 35, 26, 26);
   ctx.strokeStyle = '#fbf236';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x - 11, baseY - 32, 22, 22);
+  ctx.lineWidth = 2.2;
+  ctx.strokeRect(x - 13, baseY - 35, 26, 26);
 
-  ctx.font = 'bold 16px "04B_03", monospace';
+  ctx.font = 'bold 19px "04B_03", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#000000';
-  ctx.fillText(letter.char, x + 1, baseY - 20);
+  ctx.fillText(letter.char, x + 1, baseY - 21);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(letter.char, x, baseY - 21);
+  ctx.fillText(letter.char, x, baseY - 22);
 
   ctx.restore();
 }

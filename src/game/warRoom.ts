@@ -129,6 +129,29 @@ export function normalizeWarText(text: string): string {
 }
 
 /**
+ * Automatically appends a space when the player finishes typing a non-final word
+ * in the War Room so the cursor moves straight to the next word.
+ */
+export function autoAdvanceWarInput(
+  prevText: string,
+  nextText: string,
+  words: readonly string[],
+): string {
+  if (nextText.length <= prevText.length) return nextText;
+  if (words.length <= 1 || nextText.endsWith(' ')) return nextText;
+
+  const typedNorm = normalizeWarText(nextText);
+  let cumulative = '';
+  for (let i = 0; i < words.length - 1; i++) {
+    cumulative += words[i].toLowerCase();
+    if (typedNorm === cumulative) {
+      return `${nextText} `;
+    }
+  }
+  return nextText;
+}
+
+/**
  * Evaluates the player's submitted words against the snake's words.
  * Matches war_room.tscn `check_player_response` + `next_turn` verbatim:
  * - Case-insensitive and space-insensitive comparison

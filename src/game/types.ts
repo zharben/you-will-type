@@ -202,6 +202,8 @@ export interface GameHudSnapshot {
   atForestRun: boolean;
   forestRun: ForestRunState;
   playerColorTier: number;
+  snakeTrophies: number;
+  crownTier: number;
 }
 
 export interface GameOverSummary {

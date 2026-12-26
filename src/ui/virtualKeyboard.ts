@@ -221,7 +221,16 @@ export class VirtualKeyboard {
         if (def.action === 'backspace') btn.classList.add('vk-key-back');
         if (def.action === 'space') btn.classList.add('vk-key-space');
         if (this.currentLayout === 'numbers') btn.classList.add('vk-key-numpad');
-        btn.textContent = def.label;
+        btn.dataset.code = def.code;
+        if (def.code === '0') {
+          btn.classList.add('vk-key-zero');
+          const zeroSpan = document.createElement('span');
+          zeroSpan.className = 'slashed-zero';
+          zeroSpan.textContent = def.label;
+          btn.appendChild(zeroSpan);
+        } else {
+          btn.textContent = def.label;
+        }
         btn.setAttribute('aria-label', def.label);
 
         btn.addEventListener('pointerdown', (e) => {

@@ -190,6 +190,12 @@ class YouWillTypeApp {
   private hudFailsVal = document.getElementById('hud-fails-val')!;
   private hudBounceCards = Array.from(document.querySelectorAll<HTMLElement>('[data-hud-bounce]'));
 
+  private trophyBar = document.getElementById('trophy-bar')!;
+  private trophyIcons = document.getElementById('trophy-icons')!;
+  private trophyCount = document.getElementById('trophy-count')!;
+  private trophyCrownBadge = document.getElementById('trophy-crown-badge')!;
+  private renderedTrophies = -1;
+
   private vkbDock = document.getElementById('virtual-keyboard-dock')!;
 
   constructor() {
@@ -271,6 +277,7 @@ class YouWillTypeApp {
             this.engine.forestRun,
             this.engine.playerColorTier,
             now / 1000,
+            this.engine.crownTier,
           );
         }
       }
@@ -391,6 +398,7 @@ class YouWillTypeApp {
     this.wsModal.classList.add('hidden');
     this.forestModal.classList.add('hidden');
     this.gameHud.classList.add('hidden');
+    this.trophyBar.classList.add('hidden');
     this.progressStrip.classList.add('hidden');
     this.btnBackMenu.classList.add('hidden');
     this.brandPill.classList.remove('hidden');
@@ -644,6 +652,34 @@ class YouWillTypeApp {
     for (let i = 0; i < snap.triggers.length; i++) {
       this.cityPips[i].classList.toggle('visited', snap.triggers[i].visited);
     }
+
+    // Update bottom-of-screen Snake Trophy bar
+    if (snap.snakeTrophies <= 0) {
+      this.trophyBar.classList.add('hidden');
+      this.renderedTrophies = 0;
+    } else {
+      this.trophyBar.classList.remove('hidden');
+      if (this.renderedTrophies !== snap.snakeTrophies) {
+        this.renderedTrophies = snap.snakeTrophies;
+        this.trophyIcons.innerHTML = '';
+        const shown = Math.min(snap.snakeTrophies, 12);
+        for (let i = 0; i < shown; i++) {
+          const icon = document.createElement('span');
+          icon.className = 'sprite-unit unit-snake trophy-snake-icon';
+          icon.title = `Snake Trophy #${i + 1}`;
+          this.trophyIcons.appendChild(icon);
+        }
+        this.trophyCount.textContent = String(snap.snakeTrophies);
+        if (snap.crownTier > 0) {
+          this.trophyCrownBadge.classList.remove('hidden');
+          const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+          const tierLabel = roman[snap.crownTier - 1] ?? String(snap.crownTier);
+          this.trophyCrownBadge.textContent = `CROWN ${tierLabel}`;
+        } else {
+          this.trophyCrownBadge.classList.add('hidden');
+        }
+      }
+    }
   }
 
   private syncWarRoomTimer(): void {
@@ -700,13 +736,16 @@ class YouWillTypeApp {
       const span = document.createElement('span');
       span.textContent = ch;
       if (ch === ' ') {
-        span.className = 'war-char-pending';
+        span.className = normIdx <= typedNorm.length && normIdx > 0 && typedNorm.length >= normIdx ? 'war-char-ok' : 'war-char-pending';
       } else if (normIdx < typedNorm.length) {
         const expected = ch.toLowerCase();
         span.className = typedNorm[normIdx] === expected ? 'war-char-ok' : 'war-char-bad';
         normIdx++;
       } else {
         span.className = 'war-char-pending';
+      }
+      if (ch === '0') {
+        span.classList.add('slashed-zero');
       }
       this.warWords.appendChild(span);
     }

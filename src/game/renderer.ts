@@ -14,6 +14,7 @@ import {
   UNIT_H,
   UNIT_W,
 } from './constants';
+import { drawPixelCrown } from './crownRenderer';
 import { GameEngine } from './engine';
 import { decodeGodotTileData, getSortedTiles, hexToPixel, type DecodedTile } from './hex';
 import { GAME_OVER_TILE_DATA, MENU_TILE_DATA } from './maps';
@@ -128,7 +129,7 @@ export class GameRenderer {
     if (forBackdrop) {
       cssScale = Math.max(2.5, Math.min(4.5, cssMin / 165));
     } else {
-      cssScale = Math.max(2.6, Math.min(4.6, cssMin / 138));
+      cssScale = Math.max(3.0, Math.min(4.8, cssMin / 118));
     }
     return Math.max(2, Math.round(cssScale * dpr));
   }
@@ -262,7 +263,7 @@ export class GameRenderer {
     const playerPx = engine.getPlayerRenderPixel();
     drawables.push({
       sortY: playerPx.y + 0.5,
-      draw: () => this.drawPlayer(engine),
+      draw: () => this.drawPlayer(engine, timeSec),
     });
 
     drawables.sort((a, b) => a.sortY - b.sortY);
@@ -497,7 +498,7 @@ export class GameRenderer {
     return this.assets.units;
   }
 
-  private drawPlayer(engine: GameEngine): void {
+  private drawPlayer(engine: GameEngine, timeSec: number): void {
     const ent = engine.player;
     const basePx = hexToPixel(ent.x, ent.y);
     const colorFilter =
@@ -505,9 +506,11 @@ export class GameRenderer {
 
     if (!engine.moveAnim) {
       const bob = ent.animPhase >= 0.2 && ent.animPhase < 0.4 ? 1 : 0;
+      const sx = Math.round(basePx.x + 2);
+      const sy = Math.round(basePx.y - 4 + bob);
       this.drawUnitSprite(
-        Math.round(basePx.x + 2),
-        Math.round(basePx.y - 4 + bob),
+        sx,
+        sy,
         ent.frame,
         ent.shadowFrame,
         ent.flipH,
@@ -516,6 +519,9 @@ export class GameRenderer {
         Math.round(basePx.y - 4),
         colorFilter,
       );
+      if (engine.crownTier > 0) {
+        drawPixelCrown(this.ctx, sx + UNIT_W / 2, sy + 2, engine.crownTier, 0.72, timeSec);
+      }
       return;
     }
 
@@ -524,10 +530,12 @@ export class GameRenderer {
     const t = Math.min(1, anim.elapsed / anim.duration);
     const curPx = engine.getPlayerRenderPixel();
     const arcLift = Math.sin(t * Math.PI) * 6.5;
+    const sx = Math.round(curPx.x + 2);
+    const sy = Math.round(curPx.y - 4 - arcLift);
 
     this.drawUnitSprite(
-      Math.round(curPx.x + 2),
-      Math.round(curPx.y - 4 - arcLift),
+      sx,
+      sy,
       ent.frame,
       ent.shadowFrame,
       ent.flipH,
@@ -536,6 +544,9 @@ export class GameRenderer {
       Math.round(curPx.y - 4),
       colorFilter,
     );
+    if (engine.crownTier > 0) {
+      drawPixelCrown(this.ctx, sx + UNIT_W / 2, sy + 2, engine.crownTier, 0.72, timeSec);
+    }
   }
 
   private drawUnitSprite(
@@ -588,6 +599,41 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  /**
+   * Renders a high-contrast uppercase glyph and draws a crisp diagonal slash through '0'
+   * so zero is unmistakably distinguishable from 'O' at every screen size.
+   */
+  private drawGlyph(
+    ctx: CanvasRenderingContext2D,
+    rawChar: string,
+    cx: number,
+    cy: number,
+    fontSize: number,
+    color: string,
+    bold = false,
+  ): void {
+    const ch = rawChar.toUpperCase();
+    ctx.font = `${bold ? 'bold ' : ''}${fontSize}px "04B_03", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.fillText(ch, cx, cy);
+
+    if (ch === '0') {
+      const rx = fontSize * 0.24;
+      const ry = fontSize * 0.28;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.05, fontSize * 0.11);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - rx, cy + ry - 0.5);
+      ctx.lineTo(cx + rx, cy - ry - 0.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   private drawRoadWordSteps(engine: GameEngine, timeSec: number): void {
     const ctx = this.ctx;
     const pulse = Math.sin(timeSec * 6) * 0.8;
@@ -603,43 +649,41 @@ export class GameRenderer {
         const cy = Math.round(p.y + 8 + step.offsetY + (isNext ? pulse : 0));
 
         ctx.save();
-        // Crisp keycap badge sitting directly on the road hex
-        const bw = isNext ? 12 : 10;
-        const bh = isNext ? 12 : 10;
-        ctx.fillStyle = '#000000';
+        // Enlarged high-contrast keycap badge sitting directly on the road hex
+        const bw = isNext ? (branch.expanded ? 16 : 15) : 14;
+        const bh = isNext ? (branch.expanded ? 16 : 15) : 14;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
         ctx.fillRect(cx - bw / 2 + 1, cy - bh / 2 + 1, bw, bh);
 
         if (isNext && branch.expanded) {
-          ctx.fillStyle = '#1b2b3a';
+          ctx.fillStyle = '#0e1e2e';
           ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
           ctx.strokeStyle = '#5fcde4';
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.4;
           ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
         } else if (isNext && !branch.expanded) {
-          // Collapsed "other direction" first letter (clickable/typeable to flip!)
-          ctx.fillStyle = '#2d2436';
+          // Collapsed "other direction" first letter (typeable to flip!)
+          ctx.fillStyle = '#2c1f35';
           ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
-          ctx.strokeStyle = '#d9a066';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = '#e8a86b';
+          ctx.lineWidth = 1.25;
           ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
         } else {
           // Upcoming word step along the road
-          ctx.fillStyle = '#2a2214';
+          ctx.fillStyle = '#1e180c';
           ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
           ctx.strokeStyle = '#fbf236';
-          ctx.lineWidth = 1;
+          ctx.lineWidth = 1.15;
           ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
         }
 
-        ctx.font = isNext ? 'bold 8px "04B_03", monospace' : '7px "04B_03", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = isNext
+        const fontSize = isNext ? (branch.expanded ? 11 : 10) : 9.5;
+        const color = isNext
           ? branch.expanded
             ? '#ffffff'
-            : '#f5d4a6'
-          : '#fbf236';
-        ctx.fillText(step.char.toUpperCase(), cx, cy + 0.5);
+            : '#ffe6bd'
+          : '#fff7a6';
+        this.drawGlyph(ctx, step.char, cx, cy + 0.5, fontSize, color, true);
         ctx.restore();
       }
     }
@@ -656,16 +700,12 @@ export class GameRenderer {
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = '#2a2214';
-      ctx.fillRect(cx - 5, cy - 5, 10, 10);
+      ctx.fillStyle = '#1e180c';
+      ctx.fillRect(cx - 7, cy - 7, 14, 14);
       ctx.strokeStyle = '#fbf236';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cx - 5, cy - 5, 10, 10);
-      ctx.font = '7px "04B_03", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#fbf236';
-      ctx.fillText(fl.char.toUpperCase(), cx, cy + 0.5);
+      ctx.lineWidth = 1.15;
+      ctx.strokeRect(cx - 7, cy - 7, 14, 14);
+      this.drawGlyph(ctx, fl.char, cx, cy + 0.5, 9.5, '#fff7a6', true);
       ctx.restore();
     }
   }
@@ -693,13 +733,9 @@ export class GameRenderer {
     const capY = Math.round(drawY + bounceY);
     ctx.drawImage(sel, 20, 0, 20, 22, drawX, capY, 20, 22);
 
-    // Crisp pixel uppercase character centered inside keycap
+    // Crisp bold uppercase character centered inside keycap (with slashed zero)
     ctx.save();
-    ctx.font = '8px "04B_03", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#181425';
-    ctx.fillText(slot.letter.toUpperCase(), drawX + 10, capY + 10);
+    this.drawGlyph(ctx, slot.letter, drawX + 10, capY + 10, 11, '#181425', true);
     ctx.restore();
   }
 

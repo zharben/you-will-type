@@ -72,6 +72,7 @@ import {
   type WorldEntity,
 } from './types';
 import {
+  autoAdvanceWarInput,
   createIdleWarRoomState,
   getLevelNumberFromMapId,
   getSnakeDuelConfig,
@@ -134,7 +135,12 @@ export class GameEngine {
   public atForestRun = false;
   public forestRun: ForestRunState = createIdleForestRunState();
   public playerColorTier = 0;
+  public snakeTrophies = 0;
   private lastForestShroomMilestone = 0;
+
+  public get crownTier(): number {
+    return Math.floor(this.snakeTrophies / 3);
+  }
   private pendingGateDirection: Direction | null = null;
   public moveAnim: PlayerMoveAnim | null = null;
   public finishedSummary: GameOverSummary | null = null;
@@ -234,6 +240,7 @@ export class GameEngine {
     this.lastForestShroomMilestone = 0;
     if (!preserveColor) {
       this.playerColorTier = 0;
+      this.snakeTrophies = 0;
     }
     this.pendingGateDirection = null;
     this.moveAnim = null;
@@ -1072,14 +1079,23 @@ export class GameEngine {
 
   public setWarRoomInput(text: string): void {
     if (!this.atWar || !this.warRoom.active) return;
-    this.warRoom.inputText = text;
+    this.warRoom.inputText = autoAdvanceWarInput(
+      this.warRoom.inputText,
+      text,
+      this.warRoom.currentWords,
+    );
     this.callbacks.onWarRoomChange?.(this.warRoom);
   }
 
   public appendWarRoomChar(ch: string): void {
     if (!this.atWar || !this.warRoom.active) return;
     if (this.warRoom.inputText.length >= 80) return;
-    this.warRoom.inputText += ch;
+    const prev = this.warRoom.inputText;
+    this.warRoom.inputText = autoAdvanceWarInput(
+      prev,
+      prev + ch,
+      this.warRoom.currentWords,
+    );
     this.callbacks.onWarRoomChange?.(this.warRoom);
   }
 
@@ -1108,6 +1124,10 @@ export class GameEngine {
     }
 
     if (result.outcome === 'player_won') {
+      const prevCrown = this.crownTier;
+      this.snakeTrophies += 1;
+      const newCrown = this.crownTier;
+
       const defeatedId = this.warRoom.snakeId;
       const snake = this.snakes.find((s) => s.id === defeatedId);
       if (snake) {
@@ -1115,6 +1135,15 @@ export class GameEngine {
         snake.dieElapsed = 0;
         const px = hexToPixel(snake.x, snake.y);
         this.spawnPopup('SNAKE DEFEATED!', '#99e550', px.x + 10, px.y - 10);
+      }
+      if (newCrown > prevCrown) {
+        const ppx = hexToPixel(this.player.x, this.player.y);
+        this.spawnPopup(
+          newCrown === 1 ? 'CROWN EARNED!' : `CROWN TIER ${newCrown}!`,
+          '#fbf236',
+          ppx.x + 10,
+          ppx.y - 18,
+        );
       }
       this.atWar = false;
       this.gameIsRunning = true;
@@ -1347,6 +1376,8 @@ export class GameEngine {
       atForestRun: this.atForestRun,
       forestRun: this.forestRun,
       playerColorTier: this.playerColorTier,
+      snakeTrophies: this.snakeTrophies,
+      crownTier: this.crownTier,
     };
   }
 }

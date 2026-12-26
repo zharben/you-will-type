@@ -58,6 +58,25 @@ body {
   display: none !important;
 }
 
+/* Crisp diagonal slash overlay for numeric zero so '0' is never confused with 'O' */
+.slashed-zero {
+  position: relative;
+  display: inline-block;
+}
+
+.slashed-zero::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 68%;
+  height: 2px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(-52deg);
+  pointer-events: none;
+  border-radius: 1px;
+}
+
 /* Main Full-Viewport App Shell */
 .app-shell {
   position: relative;
@@ -498,6 +517,56 @@ body {
     flex-wrap: wrap;
     gap: 6px 12px;
   }
+}
+
+/* Snake Trophy Bar (bottom of gameplay screen) */
+.trophy-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: #241724;
+  border-top: 2px solid #6b4b2a;
+  flex-wrap: wrap;
+}
+
+.trophy-label {
+  font-size: 11px;
+  color: var(--border-gold);
+  letter-spacing: 0.05em;
+}
+
+.trophy-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.trophy-snake-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #fbf236;
+  background-color: #36291a;
+  box-shadow: 0 0 0 1px #000;
+  transform: scale(1.1);
+}
+
+.trophy-count {
+  font-size: 12px;
+  color: var(--text-white);
+  text-shadow: 1px 1px 0 #000;
+}
+
+.trophy-crown-badge {
+  background: #473210;
+  border-color: var(--border-gold);
+  color: var(--border-gold);
+  font-size: 11px;
+  padding: 2px 7px;
 }
 
 /* Main Stage Wrap */
@@ -1746,10 +1815,12 @@ body {
   }
 
   .hud-val {
-    font-size: 12px;
+    font-size: 14px;
+    text-shadow: 1px 1px 0 #000;
   }
   .hud-val-lg {
-    font-size: 15px;
+    font-size: 17px;
+    text-shadow: 1px 1px 0 #000;
   }
 
   .vk-dock {
@@ -1762,18 +1833,19 @@ body {
     gap: 5px;
   }
   .vk-key {
-    height: 44px;
-    font-size: 16px;
+    height: 46px;
+    font-size: 18px;
     border-radius: 5px;
+    text-shadow: 1px 1px 0 #000;
   }
   .vk-dock[data-layout='hardcode'] .vk-key {
-    height: 38px;
-    font-size: 14px;
+    height: 40px;
+    font-size: 16px;
   }
   .vk-dock[data-layout='war'] .vk-key,
   .vk-dock[data-layout='nick'] .vk-key {
-    height: 35px;
-    font-size: 13px;
+    height: 36px;
+    font-size: 15px;
   }
   .vk-tool-btn {
     display: none;
