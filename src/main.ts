@@ -9,10 +9,13 @@ import {
   GameMode,
   type GameOverSummary,
   type GameSettings,
+  type GridCoord,
   type SceneName,
   type WarRoomState,
+  type WordSearchState,
 } from './game/types';
 import { normalizeWarText } from './game/warRoom';
+import { getLineCells } from './game/wordSearch';
 import { VirtualKeyboard, type VirtualKeyboardLayout } from './ui/virtualKeyboard';
 
 const SETTINGS_KEY = 'you-will-type:settings:v1';
@@ -95,7 +98,9 @@ class YouWillTypeApp {
   private progressStrip = document.getElementById('game-progress-strip')!;
   private modeBadge = document.getElementById('mode-badge')!;
   private mapBadge = document.getElementById('map-badge')!;
-  private cityPips = Array.from(document.querySelectorAll<HTMLElement>('.city-pip'));
+  private cityTracker = document.getElementById('city-tracker')!;
+  private cityPips: HTMLElement[] = [];
+  private cityTriggersKey = '';
 
   private btnToggleKb = document.getElementById('btn-toggle-kb')!;
   private btnToggleSfx = document.getElementById('btn-toggle-sfx')!;
@@ -134,6 +139,19 @@ class YouWillTypeApp {
   private warMessage = document.getElementById('war-message')!;
   private btnWarSubmit = document.getElementById('btn-war-submit')!;
 
+  private wsModal = document.getElementById('wordsearch-modal')!;
+  private wsSizeBadge = document.getElementById('ws-size-badge')!;
+  private wsProgressBadge = document.getElementById('ws-progress-badge')!;
+  private wsGrid = document.getElementById('ws-grid')!;
+  private wsWordList = document.getElementById('ws-word-list')!;
+  private wsMessage = document.getElementById('ws-message')!;
+  private btnWsCancel = document.getElementById('btn-ws-cancel')!;
+  private wsCellEls: HTMLElement[][] = [];
+  private wsRenderedGateId: string | null = null;
+  private wsStartCell: GridCoord | null = null;
+  private wsDragging = false;
+  private wsPreviewEls: HTMLElement[] = [];
+
   private sceneGameOver = document.getElementById('scene-gameover')!;
   private goWinWrap = document.getElementById('gameover-win')!;
   private goLoseWrap = document.getElementById('gameover-lose')!;
@@ -165,6 +183,7 @@ class YouWillTypeApp {
         onSfx: (name) => this.audio.playSfx(name),
         onGuiPress: () => this.triggerHudBounce(),
         onWarRoomChange: (state) => this.syncWarRoomUI(state),
+        onWordSearchChange: (state) => this.syncWordSearchUI(state),
         onGameOver: (summary) => this.enterGameOver(summary),
         onModeChange: () => this.syncVirtualKeyboardVisibility(),
       },
@@ -234,6 +253,7 @@ class YouWillTypeApp {
 
   private shouldShowVirtualKeyboard(): boolean {
     if (this.scene === 'game') {
+      if (this.engine.atWordSearch) return false;
       if (this.settings.keyboardMode === 'on') return true;
       if (this.settings.keyboardMode === 'off') return false;
       return detectTouchDevice();
@@ -335,6 +355,7 @@ class YouWillTypeApp {
     this.sceneReady.classList.add('hidden');
     this.sceneGameOver.classList.add('hidden');
     this.warModal.classList.add('hidden');
+    this.wsModal.classList.add('hidden');
     this.gameHud.classList.add('hidden');
     this.progressStrip.classList.add('hidden');
     this.btnBackMenu.classList.add('hidden');
@@ -540,10 +561,24 @@ class YouWillTypeApp {
     this.modeBadge.classList.toggle('mode-numbers', snap.mode === GameMode.NUMBERS);
     this.modeBadge.classList.toggle('mode-hardcode', snap.mode === GameMode.HARDCODE);
 
-    for (const pip of this.cityPips) {
-      const tid = Number(pip.dataset.tile);
-      const trig = snap.triggers.find((t) => t.tileId === tid);
-      pip.classList.toggle('visited', !trig || trig.visited);
+    const triggersKey = snap.triggers.map((t) => `${t.x},${t.y}:${t.tileId}`).join('|');
+    if (this.cityTriggersKey !== triggersKey) {
+      this.cityTriggersKey = triggersKey;
+      this.cityTracker.innerHTML = '';
+      this.cityTracker.classList.toggle('compact', snap.triggers.length > 5);
+      this.cityPips = snap.triggers.map((trig, idx) => {
+        const pip = document.createElement('span');
+        pip.className = 'city-pip';
+        pip.dataset.tile = String(trig.tileId);
+        const colorName = trig.tileId === 21 ? 'Blue' : trig.tileId === 22 ? 'Gold' : 'Green';
+        pip.title = `City ${idx + 1} (${colorName})`;
+        this.cityTracker.appendChild(pip);
+        return pip;
+      });
+    }
+
+    for (let i = 0; i < snap.triggers.length; i++) {
+      this.cityPips[i].classList.toggle('visited', snap.triggers[i].visited);
     }
   }
 
@@ -609,12 +644,137 @@ class YouWillTypeApp {
     }
   }
 
+  private clearWordSearchPreview(): void {
+    for (const el of this.wsPreviewEls) {
+      el.classList.remove('ws-preview', 'ws-start');
+    }
+    this.wsPreviewEls = [];
+  }
+
+  private updateWordSearchPreview(start: GridCoord, end: GridCoord | null): void {
+    this.clearWordSearchPreview();
+    const startEl = this.wsCellEls[start.row]?.[start.col];
+    if (startEl) {
+      startEl.classList.add('ws-start');
+      this.wsPreviewEls.push(startEl);
+    }
+    if (!end) return;
+    const line = getLineCells(start, end);
+    if (!line) return;
+    for (const c of line) {
+      const el = this.wsCellEls[c.row]?.[c.col];
+      if (el) {
+        el.classList.add('ws-preview');
+        this.wsPreviewEls.push(el);
+      }
+    }
+  }
+
+  private getWordSearchCellFromPoint(clientX: number, clientY: number): GridCoord | null {
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    if (!el || !el.classList.contains('ws-cell')) return null;
+    const row = Number(el.dataset.row);
+    const col = Number(el.dataset.col);
+    if (Number.isNaN(row) || Number.isNaN(col)) return null;
+    return { row, col };
+  }
+
+  private syncWordSearchUI(state: WordSearchState): void {
+    if (!state.active) {
+      this.wsModal.classList.add('hidden');
+      this.wsRenderedGateId = null;
+      this.wsStartCell = null;
+      this.wsDragging = false;
+      this.clearWordSearchPreview();
+      if (this.scene === 'game' && !this.engine.atWar) {
+        this.gameHud.classList.remove('hidden');
+      }
+      this.syncVirtualKeyboardVisibility();
+      return;
+    }
+
+    this.wsModal.classList.remove('hidden');
+    this.gameHud.classList.add('hidden');
+    this.syncVirtualKeyboardVisibility();
+
+    this.wsSizeBadge.textContent = `${state.gridSize}×${state.gridSize}`;
+    this.wsProgressBadge.textContent = `${state.foundCount} / ${state.totalWords}`;
+    this.wsMessage.textContent = state.message;
+    this.wsMessage.className = 'ws-message';
+    if (state.messageKind === 'correct') this.wsMessage.classList.add('correct');
+    if (state.messageKind === 'wrong') this.wsMessage.classList.add('wrong');
+
+    // Rebuild grid DOM only when opening a new gate challenge (smooth on 35×35!)
+    if (this.wsRenderedGateId !== state.gateId) {
+      this.wsRenderedGateId = state.gateId;
+      this.wsStartCell = null;
+      this.wsDragging = false;
+      this.clearWordSearchPreview();
+      this.wsGrid.innerHTML = '';
+      this.wsGrid.style.setProperty('--ws-size', String(state.gridSize));
+      const cellPx =
+        state.gridSize <= 10 ? 32 :
+        state.gridSize <= 15 ? 26 :
+        state.gridSize <= 20 ? 22 :
+        state.gridSize <= 25 ? 19 :
+        state.gridSize <= 30 ? 17 :
+        15;
+      const fontPx =
+        state.gridSize <= 10 ? 15 :
+        state.gridSize <= 15 ? 13 :
+        state.gridSize <= 20 ? 11 :
+        state.gridSize <= 25 ? 10 :
+        state.gridSize <= 30 ? 9 :
+        8;
+      this.wsGrid.style.setProperty('--ws-cell', `${cellPx}px`);
+      this.wsGrid.style.setProperty('--ws-font', `${fontPx}px`);
+
+      const frag = document.createDocumentFragment();
+      this.wsCellEls = [];
+      for (let r = 0; r < state.gridSize; r++) {
+        const rowEls: HTMLElement[] = [];
+        for (let c = 0; c < state.gridSize; c++) {
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'ws-cell';
+          cell.dataset.row = String(r);
+          cell.dataset.col = String(c);
+          cell.textContent = state.grid[r][c];
+          frag.appendChild(cell);
+          rowEls.push(cell);
+        }
+        this.wsCellEls.push(rowEls);
+      }
+      this.wsGrid.appendChild(frag);
+    }
+
+    // Highlight found words on the grid
+    for (const w of state.words) {
+      if (!w.found) continue;
+      for (const c of w.cells) {
+        this.wsCellEls[c.row]?.[c.col]?.classList.add('ws-found');
+      }
+    }
+
+    // Update target word list
+    this.wsWordList.innerHTML = '';
+    for (const w of state.words) {
+      const li = document.createElement('li');
+      li.className = 'ws-word-item' + (w.found ? ' found' : '');
+      li.textContent = w.word;
+      this.wsWordList.appendChild(li);
+    }
+  }
+
   /* ===================== INPUT HANDLERS ===================== */
 
   private handleVirtualChar(ch: string): void {
     this.audio.unlock();
 
     if (this.scene === 'game') {
+      if (this.engine.atWordSearch) {
+        return;
+      }
       if (this.engine.atWar) {
         this.engine.appendWarRoomChar(ch);
         this.vkb.flashKey(ch, 'hit');
@@ -670,10 +830,13 @@ class YouWillTypeApp {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     this.audio.unlock();
 
-    // Escape returns to menu (browser equivalent of Godot quit)
+    // Escape cancels word search or returns to menu (browser equivalent of Godot quit)
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (this.scene === 'game' || this.scene === 'briefing' || this.scene === 'ready') {
+      if (this.scene === 'game' && this.engine.atWordSearch) {
+        this.engine.cancelWordSearch();
+        this.audio.playSfx('enter');
+      } else if (this.scene === 'game' || this.scene === 'briefing' || this.scene === 'ready') {
         this.enterMenu(false);
       } else if (this.scene === 'intro') {
         this.enterMenu(true);
@@ -701,16 +864,14 @@ class YouWillTypeApp {
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         this.enterReadyCountdown();
-      } else if (e.key === '1' && PLAYABLE_MAPS[0]) {
-        this.settings.selectedMapId = PLAYABLE_MAPS[0].id;
-        persistSettings(this.settings);
-        this.renderMapSelector();
-        this.audio.playSfx('enter');
-      } else if (e.key === '2' && PLAYABLE_MAPS[1]) {
-        this.settings.selectedMapId = PLAYABLE_MAPS[1].id;
-        persistSettings(this.settings);
-        this.renderMapSelector();
-        this.audio.playSfx('enter');
+      } else if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (PLAYABLE_MAPS[idx]) {
+          this.settings.selectedMapId = PLAYABLE_MAPS[idx].id;
+          persistSettings(this.settings);
+          this.renderMapSelector();
+          this.audio.playSfx('enter');
+        }
       }
       return;
     }
@@ -724,6 +885,9 @@ class YouWillTypeApp {
     }
 
     if (this.scene === 'game') {
+      if (this.engine.atWordSearch) {
+        return;
+      }
       if (this.engine.atWar) {
         // If native input isn't focused (e.g. tablet with BT keyboard + readonly), handle directly!
         const inputFocused = document.activeElement === this.warInput && !this.warInput.readOnly;
@@ -880,6 +1044,60 @@ class YouWillTypeApp {
     this.btnWarSubmit.addEventListener('click', () => {
       this.audio.unlock();
       this.engine.submitWarRoom();
+    });
+
+    // Word Search controls (supports both click-start/click-end and pointer drag!)
+    this.btnWsCancel.addEventListener('click', () => {
+      this.audio.unlock();
+      this.engine.cancelWordSearch();
+      this.audio.playSfx('enter');
+    });
+
+    this.wsGrid.addEventListener('pointerdown', (e) => {
+      if (!this.engine.atWordSearch) return;
+      const cell = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
+      if (!cell) return;
+      e.preventDefault();
+      this.audio.unlock();
+
+      if (this.wsStartCell && (this.wsStartCell.row !== cell.row || this.wsStartCell.col !== cell.col)) {
+        // Second click completes a two-click selection!
+        const start = this.wsStartCell;
+        const line = getLineCells(start, cell);
+        if (line) {
+          this.wsStartCell = null;
+          this.wsDragging = false;
+          this.clearWordSearchPreview();
+          this.engine.submitWordSearch(start, cell);
+          return;
+        }
+      }
+
+      this.wsStartCell = cell;
+      this.wsDragging = true;
+      this.updateWordSearchPreview(cell, cell);
+    });
+
+    this.wsGrid.addEventListener('pointermove', (e) => {
+      if (!this.engine.atWordSearch || !this.wsStartCell) return;
+      const cell = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
+      if (!cell) return;
+      this.updateWordSearchPreview(this.wsStartCell, cell);
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!this.wsDragging || !this.wsStartCell) return;
+      this.wsDragging = false;
+      const end = this.getWordSearchCellFromPoint(e.clientX, e.clientY);
+      if (!end) return;
+      // If pointerup happened on a different cell than pointerdown, submit as a drag!
+      if (end.row !== this.wsStartCell.row || end.col !== this.wsStartCell.col) {
+        const start = this.wsStartCell;
+        this.wsStartCell = null;
+        this.clearWordSearchPreview();
+        this.engine.submitWordSearch(start, end);
+      }
+      // If released on the same cell, keep wsStartCell active for two-click selection!
     });
 
     // Game Over controls

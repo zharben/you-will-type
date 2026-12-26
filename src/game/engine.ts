@@ -13,6 +13,8 @@ import {
   POINTS_NO_FAIL_RATIO,
   POINTS_PERFECT,
   POINTS_SHROOM,
+  TILE_GATE_LOCKED,
+  TILE_GATE_OPEN,
   TILE_GRASS,
   TILE_SHROOM,
   TILE_SNAKE,
@@ -38,11 +40,14 @@ import {
   type GameHudSnapshot,
   type GameModeValue,
   type GameOverSummary,
+  type GateTile,
+  type GridCoord,
   type LetterSlot,
   type PlayerMoveAnim,
   type SfxName,
   type TriggerTile,
   type WarRoomState,
+  type WordSearchState,
   type WorldEntity,
 } from './types';
 import {
@@ -51,11 +56,18 @@ import {
   submitWarRoomResponse,
   type WarRoomCheckResult,
 } from './warRoom';
+import {
+  createIdleWordSearchState,
+  startWordSearch,
+  submitWordSearchSelection,
+  type WordSearchSubmitResult,
+} from './wordSearch';
 
 export interface EngineCallbacks {
   onSfx?: (name: SfxName) => void;
   onGuiPress?: () => void;
   onWarRoomChange?: (state: WarRoomState) => void;
+  onWordSearchChange?: (state: WordSearchState) => void;
   onGameOver?: (summary: GameOverSummary) => void;
   onModeChange?: (mode: GameModeValue) => void;
 }
@@ -75,11 +87,15 @@ export class GameEngine {
   public shroomsList: WorldEntity[] = [];
   public letters: LetterSlot[] = [];
   public triggers: TriggerTile[] = [];
+  public gates: GateTile[] = [];
   public popups: FloatingPopup[] = [];
 
   public gameIsRunning = false;
   public atWar = false;
   public warRoom: WarRoomState = createIdleWarRoomState();
+  public atWordSearch = false;
+  public wordSearch: WordSearchState = createIdleWordSearchState();
+  private pendingGateDirection: Direction | null = null;
   public moveAnim: PlayerMoveAnim | null = null;
   public finishedSummary: GameOverSummary | null = null;
 
@@ -159,6 +175,7 @@ export class GameEngine {
     this.snakes = [];
     this.shroomsList = [];
     this.triggers = [];
+    this.gates = [];
     this.popups = [];
 
     this.baseScore = 0;
@@ -170,6 +187,9 @@ export class GameEngine {
     this.gameModeWin = GameMode.HARDCODE;
     this.atWar = false;
     this.warRoom = createIdleWarRoomState();
+    this.atWordSearch = false;
+    this.wordSearch = createIdleWordSearchState();
+    this.pendingGateDirection = null;
     this.moveAnim = null;
     this.finishedSummary = null;
     this.shakeTime = 0;
@@ -196,6 +216,7 @@ export class GameEngine {
 
     this.checkSnakes();
     this.callbacks.onWarRoomChange?.(this.warRoom);
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
     this.callbacks.onModeChange?.(this.gameMode);
   }
 
@@ -206,6 +227,7 @@ export class GameEngine {
   private autoSpawnEntities(): void {
     let snakeIdx = 0;
     let shroomIdx = 0;
+    let gateIdx = 0;
     let highestTriggerMode: GameModeValue = GameMode.LETTERS;
     let foundTrigger = false;
 
@@ -247,6 +269,13 @@ export class GameEngine {
           removed: false,
         });
         this.terrain.set(k, TILE_GRASS);
+      } else if (cell === TILE_GATE_LOCKED) {
+        this.gates.push({
+          id: `gate_${gateIdx++}`,
+          x,
+          y,
+          unlocked: false,
+        });
       } else if (TILE_TRIGGER.includes(cell)) {
         this.triggers.push({ x, y, tileId: cell, visited: false });
         foundTrigger = true;
@@ -284,6 +313,9 @@ export class GameEngine {
     const cell = this.getCell(x, y);
     if (CANT_MOVE.has(cell)) return true;
     if (this.player.x === x && this.player.y === y) return true;
+    for (const gate of this.gates) {
+      if (!gate.unlocked && gate.x === x && gate.y === y) return true;
+    }
     for (const snake of this.snakes) {
       if (snake.id !== selfId && !snake.removed && !snake.dying && snake.x === x && snake.y === y) {
         return true;
@@ -330,7 +362,7 @@ export class GameEngine {
    * Returns 'hit' | 'miss' | 'ignored'.
    */
   public handleMoveKey(rawKey: string): 'hit' | 'miss' | 'ignored' {
-    if (!this.gameIsRunning || this.atWar || this.moveAnim) {
+    if (!this.gameIsRunning || this.atWar || this.atWordSearch || this.moveAnim) {
       return 'ignored';
     }
 
@@ -343,6 +375,13 @@ export class GameEngine {
 
     const matchedSlot = this.getSlotForLetter(hit);
     if (matchedSlot) {
+      const dest = getNeighborCoord(this.player.x, this.player.y, matchedSlot.direction);
+      const lockedGate = this.gates.find((g) => !g.unlocked && g.x === dest.x && g.y === dest.y);
+      if (lockedGate) {
+        this.openWordSearch(lockedGate, matchedSlot.direction);
+        return 'hit';
+      }
+
       this.registerReactionTime();
       const gained = this.dirty ? POINTS_DIRTY : POINTS_PERFECT;
       if (!this.dirty) {
@@ -518,21 +557,36 @@ export class GameEngine {
 
     const triggerHit = this.checkTrigger(this.player.x, this.player.y);
     if (triggerHit) {
+      const total = this.triggers.length;
       const remaining = this.triggers.filter((t) => !t.visited).length;
-      if (this.gameMode === this.gameModeWin || remaining === 0) {
+      const visited = total - remaining;
+      if (remaining === 0) {
         this.callbacks.onSfx?.('win');
         this.finishGame(true);
         return;
       }
-      if (this.gameMode === GameMode.LETTERS) {
-        this.gameMode = GameMode.NUMBERS;
-      } else if (this.gameMode === GameMode.NUMBERS) {
-        this.gameMode = GameMode.HARDCODE;
+
+      const prevMode = this.gameMode;
+      const progress = visited / total;
+      const nextMode: GameModeValue =
+        progress < 1 / 3
+          ? GameMode.LETTERS
+          : progress < 2 / 3
+            ? GameMode.NUMBERS
+            : GameMode.HARDCODE;
+
+      if (nextMode > prevMode) {
+        this.gameMode = nextMode;
+        this.callbacks.onModeChange?.(this.gameMode);
       }
+
       this.callbacks.onSfx?.('enter');
-      this.callbacks.onModeChange?.(this.gameMode);
       const px = hexToPixel(this.player.x, this.player.y);
-      this.spawnPopup(`CITY! MODE: ${MODE_LABELS[this.gameMode]}`, '#5fcde4', px.x + 10, px.y - 12);
+      const label =
+        this.gameMode !== prevMode
+          ? `CITY ${visited}/${total}! MODE: ${MODE_LABELS[this.gameMode]}`
+          : `CITY ${visited}/${total}!`;
+      this.spawnPopup(label, '#5fcde4', px.x + 10, px.y - 12);
     }
 
     this.randomizeLetters();
@@ -728,6 +782,78 @@ export class GameEngine {
     });
   }
 
+  private openWordSearch(gate: GateTile, direction: Direction): void {
+    const gridSize = this.currentMap.wordSearchGridSize ?? 10;
+    this.callbacks.onSfx?.('enter');
+    this.gameIsRunning = false;
+    this.atWordSearch = true;
+    this.pendingGateDirection = direction;
+    this.wordSearch = startWordSearch(gate.id, gridSize, this.rng);
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+  }
+
+  public submitWordSearch(start: GridCoord, end: GridCoord): WordSearchSubmitResult {
+    if (!this.atWordSearch || !this.wordSearch.active) {
+      return { matched: false, word: null, completed: false };
+    }
+
+    const result = submitWordSearchSelection(this.wordSearch, start, end);
+    if (result.matched) {
+      this.callbacks.onSfx?.(result.completed ? 'win' : 'enter');
+    } else {
+      this.callbacks.onSfx?.('fail');
+    }
+
+    if (result.completed) {
+      const gate = this.gates.find((g) => g.id === this.wordSearch.gateId);
+      if (gate) {
+        gate.unlocked = true;
+        this.terrain.set(cellKey(gate.x, gate.y), TILE_GATE_OPEN);
+        this.rebuildSortedTiles();
+        const px = hexToPixel(gate.x, gate.y);
+        this.spawnPopup('GATE OPEN!', '#fbf236', px.x + 10, px.y - 10);
+      }
+
+      const dir = this.pendingGateDirection;
+      this.pendingGateDirection = null;
+      this.atWordSearch = false;
+      this.gameIsRunning = true;
+      this.callbacks.onWordSearchChange?.(this.wordSearch);
+
+      // Step smoothly onto the newly opened gate tile
+      if (dir) {
+        const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === dir)!;
+        this.player.frame = dirMeta.frame;
+        this.player.flipH = dirMeta.flipH;
+        const startPx = hexToPixel(this.player.x, this.player.y);
+        this.moveAnim = {
+          direction: dir,
+          elapsed: 0,
+          duration: MOVE_ANIM_DURATION_SEC,
+          startPixelX: startPx.x,
+          startPixelY: startPx.y,
+        };
+      } else {
+        this.checkLetters();
+        this.turnStartMs = this.nowMs();
+      }
+    } else {
+      this.callbacks.onWordSearchChange?.(this.wordSearch);
+    }
+
+    return result;
+  }
+
+  public cancelWordSearch(): void {
+    if (!this.atWordSearch) return;
+    this.atWordSearch = false;
+    this.pendingGateDirection = null;
+    this.wordSearch = createIdleWordSearchState();
+    this.gameIsRunning = true;
+    this.turnStartMs = this.nowMs();
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+  }
+
   public getHudSnapshot(): GameHudSnapshot {
     return {
       running: this.gameIsRunning,
@@ -743,6 +869,8 @@ export class GameEngine {
       triggers: this.triggers,
       atWar: this.atWar,
       warRoom: this.warRoom,
+      atWordSearch: this.atWordSearch,
+      wordSearch: this.wordSearch,
     };
   }
 }

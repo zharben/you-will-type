@@ -1,6 +1,9 @@
 import {
   CLEAR_COLOR,
   DIE_ANIM_DURATION_SEC,
+  TILE_BARRIER,
+  TILE_GATE_LOCKED,
+  TILE_GATE_OPEN,
   TILE_H,
   TILE_W,
   TILESET_REGIONS,
@@ -194,7 +197,7 @@ export class GameRenderer {
     // 1. Hex terrain tiles (back-to-front y-sorted)
     this.drawTileList(engine.sortedTiles);
 
-    // 2. Subtle pulsing highlight halo on unvisited city triggers so targets gleam
+    // 2. Subtle pulsing highlight halo on unvisited city triggers and locked gates
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5);
     for (const trig of engine.triggers) {
       if (trig.visited) continue;
@@ -203,6 +206,15 @@ export class GameRenderer {
       ctx.strokeStyle = `rgba(255, 255, 255, ${(0.22 + pulse * 0.35).toFixed(2)})`;
       ctx.lineWidth = 1;
       ctx.strokeRect(p.x + 2.5, p.y + 2.5, TILE_W - 5, TILE_H - 7);
+      ctx.restore();
+    }
+    for (const gate of engine.gates) {
+      if (gate.unlocked) continue;
+      const p = hexToPixel(gate.x, gate.y);
+      ctx.save();
+      ctx.strokeStyle = `rgba(251, 242, 54, ${(0.35 + pulse * 0.5).toFixed(2)})`;
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(p.x + 2.5, p.y + 1.5, TILE_W - 5, TILE_H - 5);
       ctx.restore();
     }
 
@@ -251,8 +263,8 @@ export class GameRenderer {
       item.draw();
     }
 
-    // 4. Floating keycap letters around the player (hidden during hop or war room)
-    if (!engine.moveAnim && !engine.atWar && engine.gameIsRunning) {
+    // 4. Floating keycap letters around the player (hidden during hop, war room, or word search)
+    if (!engine.moveAnim && !engine.atWar && !engine.atWordSearch && engine.gameIsRunning) {
       const basePx = hexToPixel(engine.player.x, engine.player.y);
       for (const slot of engine.letters) {
         if (!slot.visible) continue;
@@ -280,7 +292,7 @@ export class GameRenderer {
     ctx.restore();
 
     // 6. Screen-space offscreen city compass markers (helps tremendously on tablets & phones!)
-    if (!engine.atWar && engine.gameIsRunning) {
+    if (!engine.atWar && !engine.atWordSearch && engine.gameIsRunning) {
       this.renderOffscreenCityArrows(engine, zoom, timeSec);
     }
   }
@@ -288,12 +300,97 @@ export class GameRenderer {
   private drawTileList(tiles: readonly DecodedTile[]): void {
     const ctx = this.ctx;
     const hexImg = this.assets.hexes;
+    const groundRegion = TILESET_REGIONS[3];
     for (const tile of tiles) {
+      const p = hexToPixel(tile.x, tile.y);
+      if (tile.tileId === TILE_BARRIER) {
+        if (groundRegion) {
+          ctx.drawImage(hexImg, groundRegion.x, groundRegion.y, groundRegion.w, groundRegion.h, p.x, p.y, TILE_W, TILE_H);
+        }
+        this.drawBarrierHex(p.x, p.y);
+        continue;
+      }
+      if (tile.tileId === TILE_GATE_LOCKED || tile.tileId === TILE_GATE_OPEN) {
+        if (groundRegion) {
+          ctx.drawImage(hexImg, groundRegion.x, groundRegion.y, groundRegion.w, groundRegion.h, p.x, p.y, TILE_W, TILE_H);
+        }
+        this.drawGateHex(p.x, p.y, tile.tileId === TILE_GATE_OPEN);
+        continue;
+      }
       const region = TILESET_REGIONS[tile.tileId];
       if (!region) continue;
-      const p = hexToPixel(tile.x, tile.y);
       ctx.drawImage(hexImg, region.x, region.y, region.w, region.h, p.x, p.y, TILE_W, TILE_H);
     }
+  }
+
+  private drawBarrierHex(x: number, y: number): void {
+    const ctx = this.ctx;
+    ctx.save();
+    // Solid dark fortified stone wall block with battlements
+    ctx.fillStyle = '#222034';
+    ctx.fillRect(x + 2, y + 3, 16, 13);
+    ctx.fillStyle = '#454259';
+    ctx.fillRect(x + 3, y + 4, 14, 10);
+    // Battlement notches on top edge
+    ctx.fillStyle = '#696580';
+    ctx.fillRect(x + 2, y + 1, 4, 4);
+    ctx.fillRect(x + 8, y + 1, 4, 4);
+    ctx.fillRect(x + 14, y + 1, 4, 4);
+    // Subtle brick courses
+    ctx.fillStyle = '#2c293f';
+    ctx.fillRect(x + 3, y + 8, 14, 1);
+    ctx.fillRect(x + 7, y + 5, 1, 3);
+    ctx.fillRect(x + 12, y + 5, 1, 3);
+    ctx.fillRect(x + 5, y + 9, 1, 4);
+    ctx.fillRect(x + 10, y + 9, 1, 4);
+    ctx.fillRect(x + 14, y + 9, 1, 4);
+    // Highlight bevel
+    ctx.fillStyle = '#8b86a3';
+    ctx.fillRect(x + 2, y + 1, 4, 1);
+    ctx.fillRect(x + 8, y + 1, 4, 1);
+    ctx.fillRect(x + 14, y + 1, 4, 1);
+    ctx.restore();
+  }
+
+  private drawGateHex(x: number, y: number, unlocked: boolean): void {
+    const ctx = this.ctx;
+    ctx.save();
+    // Stone gate pillars left & right + lintel
+    ctx.fillStyle = '#222034';
+    ctx.fillRect(x + 1, y + 2, 5, 14);
+    ctx.fillRect(x + 14, y + 2, 5, 14);
+    ctx.fillRect(x + 1, y + 1, 18, 4);
+    ctx.fillStyle = '#696580';
+    ctx.fillRect(x + 2, y + 3, 3, 12);
+    ctx.fillRect(x + 15, y + 3, 3, 12);
+    ctx.fillRect(x + 2, y + 2, 16, 2);
+
+    if (!unlocked) {
+      // Closed iron portcullis bars + glowing gold padlock
+      ctx.fillStyle = '#1b1a24';
+      ctx.fillRect(x + 5, y + 4, 10, 11);
+      ctx.fillStyle = '#8c8a9e';
+      ctx.fillRect(x + 6, y + 4, 1, 11);
+      ctx.fillRect(x + 9, y + 4, 1, 11);
+      ctx.fillRect(x + 12, y + 4, 1, 11);
+      ctx.fillRect(x + 5, y + 8, 10, 1);
+      // Gold padlock center
+      ctx.fillStyle = '#fbf236';
+      ctx.fillRect(x + 7, y + 7, 6, 5);
+      ctx.fillStyle = '#df7126';
+      ctx.fillRect(x + 9, y + 9, 2, 2);
+      ctx.fillStyle = '#fbf236';
+      ctx.fillRect(x + 8, y + 5, 4, 2);
+      ctx.fillStyle = '#1b1a24';
+      ctx.fillRect(x + 9, y + 6, 2, 1);
+    } else {
+      // Open golden threshold glow
+      ctx.fillStyle = 'rgba(153, 229, 80, 0.35)';
+      ctx.fillRect(x + 5, y + 5, 10, 10);
+      ctx.fillStyle = '#99e550';
+      ctx.fillRect(x + 6, y + 14, 8, 1);
+    }
+    ctx.restore();
   }
 
   private drawWorldEntity(ent: WorldEntity, px: number, py: number): void {

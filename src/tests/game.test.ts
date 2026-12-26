@@ -10,8 +10,12 @@ import {
   POINTS_NO_FAIL_RATIO,
   POINTS_PERFECT,
   POINTS_SHROOM,
+  TILE_BARRIER,
+  TILE_GATE_LOCKED,
+  TILE_GATE_OPEN,
   TILE_TRIGGER,
   TILE_TRIGGER_EMPTY,
+  WORDS_BANK,
 } from '../game/constants';
 import { GameEngine } from '../game/engine';
 import {
@@ -30,9 +34,10 @@ import {
   saveHighScore,
   type ScoreStorage,
 } from '../game/highScores';
-import { LEVEL1_TILE_DATA, LEVEL2_TILE_DATA } from '../game/maps';
+import { LEVEL1_TILE_DATA, LEVEL2_TILE_DATA, PLAYABLE_MAPS } from '../game/maps';
 import { GameMode } from '../game/types';
 import { startWarRoom, submitWarRoomResponse } from '../game/warRoom';
+import { startWordSearch, submitWordSearchSelection } from '../game/wordSearch';
 
 function createMemoryStorage(): ScoreStorage {
   const data = new Map<string, string>();
@@ -92,6 +97,134 @@ describe('Godot TileMap Decoding & Map Integrity', () => {
       expect(triggerKeys.length).toBe(3);
       for (const tk of triggerKeys) {
         expect(visited.has(tk)).toBe(true);
+      }
+    }
+  });
+
+  it('provides 9 levels with strictly increasing snakes and cities from level3 to level9', () => {
+    expect(PLAYABLE_MAPS).toHaveLength(9);
+
+    const expectedCounts = [
+      { id: 'level1', cities: 3, snakes: 4, shrooms: 8 },
+      { id: 'level2', cities: 3, snakes: 8, shrooms: 16 },
+      { id: 'level3', cities: 4, snakes: 10, shrooms: 18 },
+      { id: 'level4', cities: 5, snakes: 12, shrooms: 20 },
+      { id: 'level5', cities: 6, snakes: 14, shrooms: 22 },
+      { id: 'level6', cities: 7, snakes: 16, shrooms: 24 },
+      { id: 'level7', cities: 8, snakes: 19, shrooms: 26 },
+      { id: 'level8', cities: 9, snakes: 22, shrooms: 28 },
+      { id: 'level9', cities: 10, snakes: 25, shrooms: 30 },
+    ];
+
+    for (let i = 0; i < PLAYABLE_MAPS.length; i++) {
+      const map = PLAYABLE_MAPS[i];
+      const exp = expectedCounts[i];
+      expect(map.id).toBe(exp.id);
+
+      const cells = decodeGodotTileData(map.tileData);
+      const startTile = cells.get(cellKey(0, 0)) ?? -1;
+      expect(CANT_MOVE.has(startTile)).toBe(false);
+      if (i !== 1) {
+        expect(startTile).toBe(20);
+      }
+
+      const visited = new Set<string>([cellKey(0, 0)]);
+      const queue = [{ x: 0, y: 0 }];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const n of getNeighbors(cur.x, cur.y)) {
+          const k = cellKey(n.x, n.y);
+          if (visited.has(k)) continue;
+          const tile = cells.get(k) ?? -1;
+          if (!CANT_MOVE.has(tile)) {
+            visited.add(k);
+            queue.push(n);
+          }
+        }
+      }
+
+      const triggerEntries = [...cells.entries()].filter(([, t]) => TILE_TRIGGER.includes(t));
+      const snakeEntries = [...cells.entries()].filter(([, t]) => t === 29);
+      const shroomEntries = [...cells.entries()].filter(([, t]) => t === 28);
+
+      expect(triggerEntries.length).toBe(exp.cities);
+      expect(snakeEntries.length).toBe(exp.snakes);
+      expect(shroomEntries.length).toBe(exp.shrooms);
+
+      for (const [tk] of triggerEntries) {
+        expect(visited.has(tk)).toBe(true);
+      }
+
+      // Generated levels (level3–level9) keep a safe buffer around spawn
+      if (i >= 2) {
+        for (const [sk] of snakeEntries) {
+          const [sx, sy] = sk.split(',').map(Number);
+          expect(hexDistance({ x: sx, y: sy }, { x: 0, y: 0 })).toBeGreaterThanOrEqual(3);
+        }
+      }
+
+      if (i >= 1) {
+        expect(exp.snakes).toBeGreaterThan(expectedCounts[i - 1].snakes);
+      }
+      if (i >= 2) {
+        expect(exp.cities).toBeGreaterThan(expectedCounts[i - 1].cities);
+      }
+    }
+  });
+
+  it('adds barrier walls and word-search gates blocking cities in levels 4–9', () => {
+    const expectedGridSizes: Record<string, number | undefined> = {
+      level1: undefined,
+      level2: undefined,
+      level3: undefined,
+      level4: 10,
+      level5: 15,
+      level6: 20,
+      level7: 25,
+      level8: 30,
+      level9: 35,
+    };
+
+    for (const map of PLAYABLE_MAPS) {
+      expect(map.wordSearchGridSize).toBe(expectedGridSizes[map.id]);
+      const cells = decodeGodotTileData(map.tileData);
+      const barrierTiles = [...cells.entries()].filter(([, t]) => t === TILE_BARRIER);
+      const gateTiles = [...cells.entries()].filter(([, t]) => t === TILE_GATE_LOCKED);
+      const triggers = [...cells.entries()].filter(([, t]) => TILE_TRIGGER.includes(t));
+
+      if (!map.wordSearchGridSize) {
+        expect(barrierTiles).toHaveLength(0);
+        expect(gateTiles).toHaveLength(0);
+        continue;
+      }
+
+      expect(barrierTiles.length).toBeGreaterThan(0);
+      expect(gateTiles.length).toBeGreaterThan(0);
+
+      // BFS with locked gates treated as impassable
+      const gateKeys = new Set(gateTiles.map(([k]) => k));
+      const closedVisited = new Set<string>([cellKey(0, 0)]);
+      const queue = [{ x: 0, y: 0 }];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const n of getNeighbors(cur.x, cur.y)) {
+          const k = cellKey(n.x, n.y);
+          if (closedVisited.has(k) || gateKeys.has(k)) continue;
+          const tile = cells.get(k) ?? -1;
+          if (!CANT_MOVE.has(tile)) {
+            closedVisited.add(k);
+            queue.push(n);
+          }
+        }
+      }
+
+      const blockedCities = triggers.filter(([tk]) => !closedVisited.has(tk));
+      expect(blockedCities.length).toBe(gateTiles.length);
+
+      // Ensure no snakes spawned trapped inside sealed barriers
+      const snakes = [...cells.entries()].filter(([, t]) => t === 29);
+      for (const [sk] of snakes) {
+        expect(closedVisited.has(sk)).toBe(true);
       }
     }
   });
@@ -271,6 +404,56 @@ describe('GameEngine Core Gameplay Loop', () => {
     expect(wonSummaryScore).not.toBeNull();
   });
 
+  it('requires visiting all cities on maps with more than 3 cities before winning', () => {
+    let clock = 3000;
+    const engine = new GameEngine({
+      rng: createDeterministicRng(23),
+      nowMs: () => clock,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level6'); // 7 cities
+
+    expect(engine.triggers).toHaveLength(7);
+    expect(engine.snakes).toHaveLength(16);
+    for (const s of engine.snakes) s.removed = true;
+
+    const visitCity = (targetX: number, targetY: number) => {
+      const dirs = ['a', 'd', 'q', 'e', 'z', 'c'] as const;
+      for (const dir of dirs) {
+        const opp = getNeighborCoord(targetX, targetY, dir);
+        if (!CANT_MOVE.has(engine.getCell(opp.x, opp.y))) {
+          engine.player.x = opp.x;
+          engine.player.y = opp.y;
+          engine.randomizeLetters();
+          engine.checkLetters();
+          const moveSlot = engine.letters.find((s) => {
+            const dest = getNeighborCoord(engine.player.x, engine.player.y, s.direction);
+            return dest.x === targetX && dest.y === targetY;
+          });
+          if (moveSlot && moveSlot.visible) {
+            clock += 250;
+            engine.handleMoveKey(moveSlot.letter);
+            engine.flushMoveAnimation();
+            return;
+          }
+        }
+      }
+      throw new Error(`Could not step onto (${targetX}, ${targetY})`);
+    };
+
+    const targets = engine.triggers.map((t) => ({ x: t.x, y: t.y }));
+    for (let i = 0; i < targets.length - 1; i++) {
+      visitCity(targets[i].x, targets[i].y);
+      expect(engine.gameIsRunning).toBe(true);
+      expect(engine.finishedSummary).toBeNull();
+    }
+
+    expect(engine.gameMode).toBe(GameMode.HARDCODE);
+    visitCity(targets[targets.length - 1].x, targets[targets.length - 1].y);
+    expect(engine.gameIsRunning).toBe(false);
+    expect(engine.finishedSummary?.win).toBe(true);
+  });
+
   it('moves nearby snakes closer on typing mistakes when snakesMoveOnTypo is enabled', () => {
     const engine = new GameEngine({
       rng: createDeterministicRng(5),
@@ -359,5 +542,104 @@ describe('High Scores Persistence', () => {
     expect(top9[2]).toEqual({ nick: 'UNKN', score: 8500 });
     expect(sanitizeNick('  ab12cd  ')).toBe('AB12');
     expect(loadHighScores(storage).length).toBe(11);
+  });
+});
+
+describe('Word Search Gate Challenges', () => {
+  it('generates valid N×N word search grids from WORDS_BANK for levels 4–9', () => {
+    const bankUpper = new Set(WORDS_BANK.map((w) => w.toUpperCase()));
+    for (const size of [10, 15, 20, 25, 30, 35]) {
+      const state = startWordSearch('gate_0', size, createDeterministicRng(size * 13));
+      expect(state.gridSize).toBe(size);
+      expect(state.grid).toHaveLength(size);
+      for (const row of state.grid) {
+        expect(row).toHaveLength(size);
+      }
+      expect(state.words.length).toBeGreaterThanOrEqual(5);
+
+      for (const w of state.words) {
+        expect(bankUpper.has(w.word)).toBe(true);
+        const spelled = w.cells.map((c) => state.grid[c.row][c.col]).join('');
+        expect(spelled).toBe(w.word);
+      }
+
+      // Verify selecting every placed word (alternating forward & reversed) completes the puzzle
+      for (let i = 0; i < state.words.length; i++) {
+        const w = state.words[i];
+        const first = i % 2 === 0 ? w.cells[0] : w.cells[w.cells.length - 1];
+        const last = i % 2 === 0 ? w.cells[w.cells.length - 1] : w.cells[0];
+        const res = submitWordSearchSelection(state, first, last);
+        expect(res.matched).toBe(true);
+        expect(res.word).toBe(w.word);
+        expect(res.completed).toBe(i === state.words.length - 1);
+      }
+      expect(state.active).toBe(false);
+    }
+  });
+
+  it('triggers a 10×10 word search when entering a locked gate on level4 and unlocks it on completion', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(77),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level4');
+    expect(engine.gates.length).toBeGreaterThan(0);
+    for (const s of engine.snakes) s.removed = true;
+
+    const gate = engine.gates[0];
+    // Stand on a walkable neighbor outside the barrier adjacent to the gate
+    const dirs = ['a', 'd', 'q', 'e', 'z', 'c'] as const;
+    let movedToGate = false;
+    for (const dir of dirs) {
+      const stand = getNeighborCoord(gate.x, gate.y, dir);
+      if (!CANT_MOVE.has(engine.getCell(stand.x, stand.y)) && !TILE_TRIGGER.includes(engine.getCell(stand.x, stand.y))) {
+        engine.player.x = stand.x;
+        engine.player.y = stand.y;
+        engine.randomizeLetters();
+        engine.checkLetters();
+        const slot = engine.letters.find((s) => {
+          const dest = getNeighborCoord(engine.player.x, engine.player.y, s.direction);
+          return dest.x === gate.x && dest.y === gate.y;
+        });
+        if (slot && slot.visible) {
+          expect(engine.handleMoveKey(slot.letter)).toBe('hit');
+          movedToGate = true;
+          break;
+        }
+      }
+    }
+
+    expect(movedToGate).toBe(true);
+    expect(engine.atWordSearch).toBe(true);
+    expect(engine.wordSearch.gridSize).toBe(10);
+    expect(engine.fails).toBe(0);
+    expect(gate.unlocked).toBe(false);
+
+    // Cancel keeps gate locked without penalty
+    engine.cancelWordSearch();
+    expect(engine.atWordSearch).toBe(false);
+    expect(gate.unlocked).toBe(false);
+    expect(engine.fails).toBe(0);
+
+    // Re-enter gate and solve the word search
+    const slotAgain = engine.letters.find((s) => {
+      const dest = getNeighborCoord(engine.player.x, engine.player.y, s.direction);
+      return dest.x === gate.x && dest.y === gate.y;
+    })!;
+    engine.handleMoveKey(slotAgain.letter);
+    expect(engine.atWordSearch).toBe(true);
+
+    for (const w of [...engine.wordSearch.words]) {
+      const res = engine.submitWordSearch(w.cells[0], w.cells[w.cells.length - 1]);
+      expect(res.matched).toBe(true);
+    }
+
+    expect(engine.atWordSearch).toBe(false);
+    expect(gate.unlocked).toBe(true);
+    expect(engine.getCell(gate.x, gate.y)).toBe(TILE_GATE_OPEN);
+    engine.flushMoveAnimation();
+    expect(engine.player.x).toBe(gate.x);
+    expect(engine.player.y).toBe(gate.y);
   });
 });

@@ -74,6 +74,36 @@ export interface TriggerTile {
   visited: boolean;
 }
 
+export interface GateTile {
+  id: string;
+  x: number;
+  y: number;
+  unlocked: boolean;
+}
+
+export interface GridCoord {
+  row: number;
+  col: number;
+}
+
+export interface WordSearchWord {
+  word: string;
+  found: boolean;
+  cells: GridCoord[];
+}
+
+export interface WordSearchState {
+  active: boolean;
+  gateId: string | null;
+  gridSize: number;
+  grid: string[][];
+  words: WordSearchWord[];
+  foundCount: number;
+  totalWords: number;
+  message: string;
+  messageKind: 'info' | 'correct' | 'wrong';
+}
+
 export interface WarRoomState {
   active: boolean;
   snakeId: string | null;
@@ -119,6 +149,8 @@ export interface GameHudSnapshot {
   triggers: readonly TriggerTile[];
   atWar: boolean;
   warRoom: WarRoomState;
+  atWordSearch: boolean;
+  wordSearch: WordSearchState;
 }
 
 export interface GameOverSummary {

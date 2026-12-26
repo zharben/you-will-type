@@ -231,6 +231,34 @@
           </div>
         </section>
 
+        <!-- WORD SEARCH GATE MODAL (overlay inside stage during barrier gate challenge) -->
+        <section id="wordsearch-modal" class="war-room-overlay wordsearch-overlay hidden" role="dialog" aria-label="Gate Word Search Challenge">
+          <div class="retro-panel wordsearch-board">
+            <div class="ws-header">
+              <div class="ws-title-group">
+                <span class="ws-title">GATE LOCKED · WORD SEARCH</span>
+                <span id="ws-size-badge" class="pill pill-mode">10×10</span>
+                <span id="ws-progress-badge" class="pill pill-map">0 / 0</span>
+              </div>
+              <button id="btn-ws-cancel" class="util-btn" type="button" title="Step back from gate (Esc)">
+                BACK
+              </button>
+            </div>
+
+            <div class="ws-body">
+              <div id="ws-grid-scroll" class="ws-grid-scroll">
+                <div id="ws-grid" class="ws-grid" role="grid" aria-label="Word search letters"></div>
+              </div>
+              <aside class="ws-sidebar">
+                <div class="war-section-label">FIND THESE WORDS:</div>
+                <ul id="ws-word-list" class="ws-word-list"></ul>
+              </aside>
+            </div>
+
+            <div id="ws-message" class="ws-message">DRAG OR CLICK START &amp; END LETTERS</div>
+          </div>
+        </section>
+
         <!-- GAME OVER / VICTORY SCENE -->
         <section id="scene-gameover" class="scene-overlay scene-gameover hidden">
           <div class="gameover-stack">
