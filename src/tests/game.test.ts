@@ -28,6 +28,13 @@ import {
 } from '../game/forestRun';
 import { generateRoadToken } from '../game/roadWords';
 import {
+  clearAppState,
+  loadAppState,
+  saveAppState,
+  SAVE_STATE_VERSION,
+  type SaveStorage,
+} from '../game/saveState';
+import {
   cellKey,
   decodeGodotTileData,
   getNeighborCoord,
@@ -1188,5 +1195,87 @@ describe('Road Word Steps', () => {
       engine.flushMoveAnimation();
     }
     expect(engine.fails).toBe(0);
+  });
+});
+
+describe('Game State Persistence Across Reloads', () => {
+  function createMemorySaveStorage(): SaveStorage {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+  }
+
+  it('saves and restores full game status including trophies, crown, color, score, and active encounters', () => {
+    const storage = createMemorySaveStorage();
+    const eng = new GameEngine({
+      rng: createDeterministicRng(99),
+      nowMs: () => 5000,
+      snakesMoveOnTypo: false,
+    });
+    eng.startNewGame('level4');
+    eng.baseScore = 4500;
+    eng.shrooms = 5;
+    eng.fails = 1;
+    eng.snakeTrophies = 3;
+    eng.playerColorTier = 2;
+    eng.gameMode = GameMode.NUMBERS;
+    eng.player.x = 2;
+    eng.player.y = 0;
+
+    // Open a War Room battle and partially type an answer
+    const snake = eng.snakes[0];
+    const adj = getNeighbors(snake.x, snake.y).find((n) => !CANT_MOVE.has(eng.getCell(n.x, n.y)))!;
+    eng.player.x = adj.x;
+    eng.player.y = adj.y;
+    (eng as unknown as { checkSnakes: () => void }).checkSnakes();
+    eng.setWarRoomInput(eng.warRoom.currentWords[0]);
+    eng.warRoom.timeRemainingSec = 87.5;
+
+    const saved = saveAppState(
+      {
+        version: SAVE_STATE_VERSION,
+        scene: 'game',
+        engine: eng.exportSnapshot(),
+        savedAt: Date.now(),
+      },
+      storage,
+    );
+    expect(saved).toBe(true);
+
+    // Reload into a brand-new GameEngine instance
+    const reloadedData = loadAppState(storage);
+    expect(reloadedData).not.toBeNull();
+    const eng2 = new GameEngine({
+      rng: createDeterministicRng(100),
+      nowMs: () => 9000,
+      snakesMoveOnTypo: false,
+    });
+    expect(eng2.loadSnapshot(reloadedData!.engine)).toBe(true);
+
+    expect(eng2.currentMap.id).toBe('level4');
+    expect(eng2.baseScore).toBe(4500);
+    expect(eng2.shrooms).toBe(5);
+    expect(eng2.fails).toBe(1);
+    expect(eng2.snakeTrophies).toBe(3);
+    expect(eng2.crownTier).toBe(1);
+    expect(eng2.playerColorTier).toBe(2);
+    expect(eng2.gameMode).toBe(GameMode.NUMBERS);
+    expect(eng2.player.x).toBe(adj.x);
+    expect(eng2.player.y).toBe(adj.y);
+    expect(eng2.atWar).toBe(true);
+    expect(eng2.warRoom.timeRemainingSec).toBe(87.5);
+    expect(eng2.warRoom.inputText).toBe(eng.warRoom.inputText);
+    expect(eng2.warRoom.currentWords).toEqual(eng.warRoom.currentWords);
+
+    // Clearing state removes saved game cleanly
+    clearAppState(storage);
+    expect(loadAppState(storage)).toBeNull();
   });
 });

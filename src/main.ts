@@ -8,6 +8,12 @@ import { getTopNineScores, saveHighScore } from './game/highScores';
 import { getNextMap, PLAYABLE_MAPS, type PlayableMapMeta } from './game/maps';
 import { GameRenderer, loadSpriteAssets } from './game/renderer';
 import {
+  clearAppState,
+  loadAppState,
+  saveAppState,
+  SAVE_STATE_VERSION,
+} from './game/saveState';
+import {
   GameMode,
   type ForestRunState,
   type GameOverSummary,
@@ -91,6 +97,7 @@ class YouWillTypeApp {
   private pendingNextMap: PlayableMapMeta | null = null;
   private preservePlayerColorOnStart = false;
   private nickValue = '';
+  private lastAutoSaveMs = 0;
 
   // DOM Elements
   private appEl = document.getElementById('app')!;
@@ -258,7 +265,19 @@ class YouWillTypeApp {
       await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 400))]);
     }
 
-    this.enterIntro();
+    // Resume saved game state seamlessly on page reload (if an active game or island victory exists)
+    const saved = loadAppState();
+    if (saved && this.engine.loadSnapshot(saved.engine)) {
+      this.settings.selectedMapId = saved.engine.mapId;
+      this.renderMapSelector();
+      if (saved.scene === 'island_victory' && saved.engine.finishedSummary) {
+        this.enterGameOver(saved.engine.finishedSummary);
+      } else {
+        this.resumeLoadedGame();
+      }
+    } else {
+      this.enterIntro();
+    }
     this.startLoop();
   }
 
@@ -284,6 +303,11 @@ class YouWillTypeApp {
             now / 1000,
             this.engine.crownTier,
           );
+        }
+        // Periodically checkpoint active game status without thrashing localStorage
+        if (now - this.lastAutoSaveMs >= 800) {
+          this.persistActiveState(false);
+          this.lastAutoSaveMs = now;
         }
       }
 
@@ -443,7 +467,50 @@ class YouWillTypeApp {
     );
   }
 
+  private persistActiveState(flushHop = false): void {
+    if (this.scene === 'game') {
+      if (flushHop && this.engine.moveAnim) {
+        this.engine.flushMoveAnimation();
+      }
+      saveAppState({
+        version: SAVE_STATE_VERSION,
+        scene: 'game',
+        engine: this.engine.exportSnapshot(),
+        savedAt: Date.now(),
+      });
+    } else if (this.scene === 'gameover' && this.lastGameOver?.win && this.pendingNextMap) {
+      saveAppState({
+        version: SAVE_STATE_VERSION,
+        scene: 'island_victory',
+        engine: this.engine.exportSnapshot(),
+        savedAt: Date.now(),
+      });
+    }
+  }
+
+  private resumeLoadedGame(): void {
+    this.clearTimers(this.introTimerIds);
+    this.clearTimers(this.readyTimerIds);
+    this.scene = 'game';
+    this.hideAllScenes();
+    this.brandPill.classList.add('hidden');
+    this.progressStrip.classList.remove('hidden');
+    this.btnBackMenu.classList.remove('hidden');
+    this.gameHud.classList.remove('hidden');
+
+    this.renderedTrophies = -1;
+    this.mapBadge.textContent = this.engine.currentMap.name;
+    this.syncHudValues();
+    this.syncWarRoomUI(this.engine.warRoom);
+    this.syncWordSearchUI(this.engine.wordSearch);
+    this.syncForestRunUI(this.engine.forestRun);
+    this.audio.playMusic('game');
+    this.syncVirtualKeyboardVisibility();
+    this.lastAutoSaveMs = performance.now();
+  }
+
   private enterMenu(playIntroSfx = true): void {
+    clearAppState();
     this.clearTimers(this.introTimerIds);
     this.clearTimers(this.readyTimerIds);
     this.scene = 'menu';
@@ -536,11 +603,14 @@ class YouWillTypeApp {
     this.engine.snakesMoveOnTypo = this.settings.snakesMoveOnTypo;
     this.engine.startNewGame(this.settings.selectedMapId, this.preservePlayerColorOnStart);
     this.preservePlayerColorOnStart = false;
+    this.renderedTrophies = -1;
     this.mapBadge.textContent = this.engine.currentMap.name;
 
     this.audio.playMusic('game');
     this.syncHudValues();
     this.syncVirtualKeyboardVisibility();
+    this.persistActiveState(false);
+    this.lastAutoSaveMs = performance.now();
   }
 
   private enterGameOver(summary: GameOverSummary): void {
@@ -568,7 +638,9 @@ class YouWillTypeApp {
         this.goNextTitle.textContent = `NEXT: ${this.pendingNextMap.name}`;
         this.goNextSubtitle.textContent = this.pendingNextMap.subtitle;
         this.btnGoNext.textContent = `NEXT > ${this.pendingNextMap.name} ↵`;
+        this.persistActiveState(false);
       } else {
+        clearAppState();
         this.goBannerText.textContent = 'ALL ISLANDS CLEARED · VICTORY!';
         this.goNextPanel.classList.add('hidden');
         this.goNickPanel.classList.remove('hidden');
@@ -576,6 +648,7 @@ class YouWillTypeApp {
         this.goNickInput.value = '';
       }
     } else {
+      clearAppState();
       this.goWinWrap.classList.add('hidden');
       this.goLoseWrap.classList.remove('hidden');
     }
@@ -1175,6 +1248,8 @@ class YouWillTypeApp {
 
   private bindUIEvents(): void {
     window.addEventListener('keydown', (e) => this.handlePhysicalKeyDown(e));
+    window.addEventListener('pagehide', () => this.persistActiveState(true));
+    window.addEventListener('beforeunload', () => this.persistActiveState(true));
 
     // Unlock Web Audio on first pointer gesture anywhere
     const unlockOnce = () => {

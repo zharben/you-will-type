@@ -37,6 +37,7 @@ import {
 } from './hex';
 import { PLAYABLE_MAPS, type PlayableMapMeta } from './maps';
 import { buildCityRoadNetwork, type RoadNetwork } from './roads';
+import type { EngineSnapshot } from './saveState';
 import {
   buildStepsForWord,
   createFadingLetters,
@@ -1355,6 +1356,154 @@ export class GameEngine {
     this.gameIsRunning = true;
     this.turnStartMs = this.nowMs();
     this.callbacks.onWordSearchChange?.(this.wordSearch);
+  }
+
+  public exportSnapshot(): EngineSnapshot {
+    const activeIdx = this.activeRoadWalk
+      ? this.roadBranches.indexOf(this.activeRoadWalk.branch)
+      : -1;
+    return {
+      mapId: this.currentMap.id,
+      terrain: [...this.terrain.entries()],
+      player: { ...this.player },
+      snakes: this.snakes.map((s) => ({ ...s })),
+      shroomsList: this.shroomsList.map((sh) => ({ ...sh })),
+      letters: this.letters.map((l) => ({ ...l })),
+      triggers: this.triggers.map((t) => ({ ...t })),
+      gates: this.gates.map((g) => ({ ...g })),
+      roadBranches: this.roadBranches.map((b) => ({
+        ...b,
+        steps: b.steps.map((st) => ({ ...st })),
+      })),
+      activeRoadBranchIndex: activeIdx >= 0 ? activeIdx : null,
+      roadOrigin: this.roadOrigin ? { ...this.roadOrigin } : null,
+      gameIsRunning: this.gameIsRunning,
+      atWar: this.atWar,
+      warRoom: {
+        ...this.warRoom,
+        currentWords: [...this.warRoom.currentWords],
+      },
+      atWordSearch: this.atWordSearch,
+      wordSearch: {
+        ...this.wordSearch,
+        grid: this.wordSearch.grid.map((row) => [...row]),
+        words: this.wordSearch.words.map((w) => ({
+          ...w,
+          cells: w.cells.map((c) => ({ ...c })),
+        })),
+        cursor: { ...this.wordSearch.cursor },
+        anchor: this.wordSearch.anchor ? { ...this.wordSearch.anchor } : null,
+        activeCells: this.wordSearch.activeCells.map((c) => ({ ...c })),
+      },
+      pendingGateDirection: this.pendingGateDirection,
+      atForestRun: this.atForestRun,
+      forestRun: {
+        ...this.forestRun,
+        letters: this.forestRun.letters.map((l) => ({ ...l })),
+        smokeParticles: this.forestRun.smokeParticles.map((p) => ({ ...p })),
+      },
+      playerColorTier: this.playerColorTier,
+      snakeTrophies: this.snakeTrophies,
+      lastForestShroomMilestone: this.lastForestShroomMilestone,
+      baseScore: this.baseScore,
+      shrooms: this.shrooms,
+      fails: this.fails,
+      dirty: this.dirty,
+      gameMode: this.gameMode,
+      gameModeWin: this.gameModeWin,
+      timeLast: this.timeLast,
+      timeHi: this.timeHi,
+      timers: [...this.timers],
+      cameraX: this.cameraX,
+      cameraY: this.cameraY,
+      finishedSummary: this.finishedSummary ? { ...this.finishedSummary } : null,
+    };
+  }
+
+  public loadSnapshot(snapshot: EngineSnapshot): boolean {
+    const mapMeta = PLAYABLE_MAPS.find((m) => m.id === snapshot.mapId);
+    if (!mapMeta) return false;
+
+    this.currentMap = mapMeta;
+    this.terrain = new Map<string, number>(snapshot.terrain);
+    this.player = { ...snapshot.player };
+    this.snakes = snapshot.snakes.map((s) => ({ ...s }));
+    this.shroomsList = snapshot.shroomsList.map((sh) => ({ ...sh }));
+    this.letters = snapshot.letters.map((l) => ({ ...l }));
+    this.triggers = snapshot.triggers.map((t) => ({ ...t }));
+    this.gates = snapshot.gates.map((g) => ({ ...g }));
+    this.popups = [];
+    this.fadingRoadLetters = [];
+    this.moveAnim = null;
+    this.shakeTime = 0;
+
+    this.roadNetwork = buildCityRoadNetwork(
+      this.terrain,
+      { x: mapMeta.startX, y: mapMeta.startY },
+      this.triggers.map((t) => ({ x: t.x, y: t.y })),
+    );
+    this.roadBranches = snapshot.roadBranches.map((b) => ({
+      ...b,
+      steps: b.steps.map((st) => ({ ...st })),
+    }));
+    this.activeRoadWalk =
+      snapshot.activeRoadBranchIndex !== null &&
+      this.roadBranches[snapshot.activeRoadBranchIndex]
+        ? { branch: this.roadBranches[snapshot.activeRoadBranchIndex] }
+        : null;
+    this.pendingRoadStep = null;
+    this.roadOrigin = snapshot.roadOrigin ? { ...snapshot.roadOrigin } : null;
+
+    this.gameIsRunning = snapshot.gameIsRunning;
+    this.atWar = snapshot.atWar;
+    this.warRoom = {
+      ...snapshot.warRoom,
+      currentWords: [...snapshot.warRoom.currentWords],
+    };
+    this.atWordSearch = snapshot.atWordSearch;
+    this.wordSearch = {
+      ...snapshot.wordSearch,
+      grid: snapshot.wordSearch.grid.map((row) => [...row]),
+      words: snapshot.wordSearch.words.map((w) => ({
+        ...w,
+        cells: w.cells.map((c) => ({ ...c })),
+      })),
+      cursor: { ...snapshot.wordSearch.cursor },
+      anchor: snapshot.wordSearch.anchor ? { ...snapshot.wordSearch.anchor } : null,
+      activeCells: snapshot.wordSearch.activeCells.map((c) => ({ ...c })),
+    };
+    this.pendingGateDirection = snapshot.pendingGateDirection;
+    this.atForestRun = snapshot.atForestRun;
+    this.forestRun = {
+      ...snapshot.forestRun,
+      letters: snapshot.forestRun.letters.map((l) => ({ ...l })),
+      smokeParticles: snapshot.forestRun.smokeParticles.map((p) => ({ ...p })),
+    };
+
+    this.playerColorTier = snapshot.playerColorTier;
+    this.snakeTrophies = snapshot.snakeTrophies;
+    this.lastForestShroomMilestone = snapshot.lastForestShroomMilestone;
+    this.baseScore = snapshot.baseScore;
+    this.shrooms = snapshot.shrooms;
+    this.fails = snapshot.fails;
+    this.dirty = snapshot.dirty;
+    this.gameMode = snapshot.gameMode;
+    this.gameModeWin = snapshot.gameModeWin;
+    this.timeLast = snapshot.timeLast;
+    this.timeHi = snapshot.timeHi;
+    this.timers = [...snapshot.timers];
+    this.cameraX = snapshot.cameraX;
+    this.cameraY = snapshot.cameraY;
+    this.finishedSummary = snapshot.finishedSummary ? { ...snapshot.finishedSummary } : null;
+
+    this.rebuildSortedTiles();
+    this.turnStartMs = this.nowMs();
+
+    this.callbacks.onWarRoomChange?.(this.warRoom);
+    this.callbacks.onWordSearchChange?.(this.wordSearch);
+    this.callbacks.onForestRunChange?.(this.forestRun);
+    this.callbacks.onModeChange?.(this.gameMode);
+    return true;
   }
 
   public getHudSnapshot(): GameHudSnapshot {
