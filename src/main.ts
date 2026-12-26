@@ -3,7 +3,7 @@ import { AudioManager } from './game/audio';
 import { MODE_LABELS } from './game/constants';
 import { GameEngine } from './game/engine';
 import { getTopNineScores, saveHighScore } from './game/highScores';
-import { PLAYABLE_MAPS } from './game/maps';
+import { getNextMap, PLAYABLE_MAPS, type PlayableMapMeta } from './game/maps';
 import { GameRenderer, loadSpriteAssets } from './game/renderer';
 import {
   GameMode,
@@ -85,6 +85,7 @@ class YouWillTypeApp {
   private readyTimerIds: number[] = [];
   private hudBounceTimer: number | null = null;
   private lastGameOver: GameOverSummary | null = null;
+  private pendingNextMap: PlayableMapMeta | null = null;
   private nickValue = '';
 
   // DOM Elements
@@ -154,9 +155,15 @@ class YouWillTypeApp {
   private sceneGameOver = document.getElementById('scene-gameover')!;
   private goWinWrap = document.getElementById('gameover-win')!;
   private goLoseWrap = document.getElementById('gameover-lose')!;
+  private goBannerText = document.getElementById('gameover-banner-text')!;
   private goShrooms = document.getElementById('go-shrooms')!;
   private goScore = document.getElementById('go-score')!;
   private goSpeed = document.getElementById('go-speed')!;
+  private goNextPanel = document.getElementById('go-next-panel')!;
+  private goNextTitle = document.getElementById('go-next-title')!;
+  private goNextSubtitle = document.getElementById('go-next-subtitle')!;
+  private btnGoNext = document.getElementById('btn-go-next')!;
+  private goNickPanel = document.getElementById('go-nick-panel')!;
   private goNickInput = document.getElementById('go-nick-input') as HTMLInputElement;
   private btnGoSave = document.getElementById('btn-go-save')!;
   private btnGoRetry = document.getElementById('btn-go-retry')!;
@@ -258,7 +265,7 @@ class YouWillTypeApp {
       if (this.settings.keyboardMode === 'off') return false;
       return detectTouchDevice();
     }
-    if (this.scene === 'gameover' && this.lastGameOver?.win) {
+    if (this.scene === 'gameover' && this.lastGameOver?.win && !this.pendingNextMap) {
       if (this.settings.keyboardMode === 'on') return true;
       if (this.settings.keyboardMode === 'off') return false;
       return detectTouchDevice();
@@ -497,19 +504,36 @@ class YouWillTypeApp {
 
   private enterGameOver(summary: GameOverSummary): void {
     this.lastGameOver = summary;
+    this.pendingNextMap = summary.win ? getNextMap(summary.mapId) : null;
     this.scene = 'gameover';
     this.hideAllScenes();
     this.sceneGameOver.classList.remove('hidden');
     this.audio.playMusic('end');
 
     if (summary.win) {
+      const completedMap = PLAYABLE_MAPS.find((m) => m.id === summary.mapId);
+      const mapLabel = completedMap?.name ?? 'ISLAND';
+
       this.goWinWrap.classList.remove('hidden');
       this.goLoseWrap.classList.add('hidden');
       this.goShrooms.textContent = String(summary.shrooms);
       this.goScore.textContent = String(summary.score);
       this.goSpeed.textContent = `${summary.averageSpeed} MS`;
-      this.nickValue = '';
-      this.goNickInput.value = '';
+
+      if (this.pendingNextMap) {
+        this.goBannerText.textContent = `${mapLabel} CLEARED · VICTORY!`;
+        this.goNextPanel.classList.remove('hidden');
+        this.goNickPanel.classList.add('hidden');
+        this.goNextTitle.textContent = `NEXT: ${this.pendingNextMap.name}`;
+        this.goNextSubtitle.textContent = this.pendingNextMap.subtitle;
+        this.btnGoNext.textContent = `NEXT > ${this.pendingNextMap.name} ↵`;
+      } else {
+        this.goBannerText.textContent = 'ALL ISLANDS CLEARED · VICTORY!';
+        this.goNextPanel.classList.add('hidden');
+        this.goNickPanel.classList.remove('hidden');
+        this.nickValue = '';
+        this.goNickInput.value = '';
+      }
     } else {
       this.goWinWrap.classList.add('hidden');
       this.goLoseWrap.classList.remove('hidden');
@@ -517,9 +541,20 @@ class YouWillTypeApp {
 
     this.syncVirtualKeyboardVisibility();
 
-    if (summary.win && !this.vkb.isVisible()) {
+    if (summary.win && !this.pendingNextMap && !this.vkb.isVisible()) {
       window.setTimeout(() => this.goNickInput.focus(), 60);
     }
+  }
+
+  private startNextIsland(): void {
+    const nextMap = this.pendingNextMap;
+    if (!nextMap) return;
+    this.pendingNextMap = null;
+    this.settings.selectedMapId = nextMap.id;
+    persistSettings(this.settings);
+    this.renderMapSelector();
+    this.audio.playSfx('enter');
+    this.enterReadyCountdown();
   }
 
   private saveAndReturnToMenu(): void {
@@ -792,7 +827,7 @@ class YouWillTypeApp {
     }
 
     if (this.scene === 'gameover' && this.lastGameOver?.win) {
-      if (this.nickValue.length < 4 && /^[a-z0-9]$/i.test(ch)) {
+      if (this.nickValue.length < 8 && /^[a-z0-9]$/i.test(ch)) {
         this.nickValue += ch.toUpperCase();
         this.goNickInput.value = this.nickValue;
         this.audio.playSfx('jump');
@@ -827,7 +862,11 @@ class YouWillTypeApp {
       return;
     }
     if (this.scene === 'gameover') {
-      this.saveAndReturnToMenu();
+      if (this.lastGameOver?.win && this.pendingNextMap) {
+        this.startNextIsland();
+      } else {
+        this.saveAndReturnToMenu();
+      }
     }
   }
 
@@ -948,6 +987,13 @@ class YouWillTypeApp {
     }
 
     if (this.scene === 'gameover') {
+      if (this.lastGameOver?.win && this.pendingNextMap) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.startNextIsland();
+        }
+        return;
+      }
       const nickFocused = document.activeElement === this.goNickInput && !this.goNickInput.readOnly;
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -1086,8 +1132,12 @@ class YouWillTypeApp {
       this.nickValue = this.goNickInput.value
         .toUpperCase()
         .replace(/[^A-Z0-9_-]/g, '')
-        .slice(0, 4);
+        .slice(0, 8);
       this.goNickInput.value = this.nickValue;
+    });
+    this.btnGoNext.addEventListener('click', () => {
+      this.audio.unlock();
+      this.startNextIsland();
     });
     this.btnGoSave.addEventListener('click', () => {
       this.audio.unlock();

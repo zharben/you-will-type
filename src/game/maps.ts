@@ -244,3 +244,9 @@ export const PLAYABLE_MAPS: readonly PlayableMapMeta[] = [
     wordSearchGridSize: 35,
   },
 ];
+
+export function getNextMap(mapId: string): PlayableMapMeta | null {
+  const idx = PLAYABLE_MAPS.findIndex((m) => m.id === mapId);
+  if (idx < 0 || idx + 1 >= PLAYABLE_MAPS.length) return null;
+  return PLAYABLE_MAPS[idx + 1];
+}

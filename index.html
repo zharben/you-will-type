@@ -268,7 +268,7 @@
             <div id="gameover-win" class="gameover-win hidden">
               <div class="retro-panel gameover-banner">
                 <span class="sprite-unit unit-snake"></span>
-                <span>GAME OVER · VICTORY!</span>
+                <span id="gameover-banner-text">GAME OVER · VICTORY!</span>
                 <span class="sprite-unit unit-snake flip-h"></span>
               </div>
 
@@ -282,18 +282,27 @@
                   <div id="go-speed" class="stat-val">0 MS</div>
                 </div>
 
-                <div class="retro-panel gameover-nick-panel">
+                <div id="go-next-panel" class="retro-panel gameover-nick-panel hidden">
+                  <div id="go-next-title" class="nick-title">NEXT: ISLAND II</div>
+                  <div id="go-next-subtitle" class="nick-hint"></div>
+                  <div class="nick-hint">PRESS ENTER / SPACE TO CONTINUE</div>
+                  <button id="btn-go-next" class="retro-cta blink-text go-btn" type="button">
+                    NEXT ISLAND ↵
+                  </button>
+                </div>
+
+                <div id="go-nick-panel" class="retro-panel gameover-nick-panel">
                   <div class="nick-title">YOUR NICK :</div>
                   <input
                     id="go-nick-input"
                     class="nick-input"
                     type="text"
-                    maxlength="4"
+                    maxlength="8"
                     autocomplete="off"
                     autocorrect="off"
                     autocapitalize="characters"
                     spellcheck="false"
-                    placeholder="ABCD"
+                    placeholder="ABCDEFGH"
                   />
                   <div class="nick-hint">PRESS ENTER TO SAVE AND BACK TO MENU</div>
                   <button id="btn-go-save" class="retro-cta go-btn" type="button">

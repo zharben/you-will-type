@@ -759,7 +759,7 @@ body {
 
 .highscores-list li {
   display: grid;
-  grid-template-columns: 28px 72px 1fr;
+  grid-template-columns: 28px 118px 1fr;
   align-items: center;
   font-size: 14px;
   letter-spacing: 0.06em;
@@ -1199,12 +1199,13 @@ body {
 }
 
 .nick-input {
-  width: 150px;
+  width: 240px;
+  max-width: 100%;
   font-family: '04B_03', monospace;
-  font-size: 26px;
+  font-size: 22px;
   text-align: center;
   text-transform: uppercase;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.14em;
   color: var(--border-gold);
   background: #141020;
   border: 3px solid var(--border-cyan);

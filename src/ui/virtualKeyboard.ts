@@ -175,7 +175,7 @@ export class VirtualKeyboard {
     } else if (this.currentLayout === 'war') {
       hint.textContent = 'WAR ROOM · TYPE SNAKE WORDS & PRESS ATTACK';
     } else if (this.currentLayout === 'nick') {
-      hint.textContent = 'ENTER 4-LETTER NICKNAME & TAP SAVE';
+      hint.textContent = 'ENTER UP TO 8-CHAR NICKNAME & TAP SAVE';
     } else {
       hint.textContent = 'MODE: LETTERS · TAP ADJACENT TILE KEY';
     }

@@ -34,7 +34,7 @@ import {
   saveHighScore,
   type ScoreStorage,
 } from '../game/highScores';
-import { LEVEL1_TILE_DATA, LEVEL2_TILE_DATA, PLAYABLE_MAPS } from '../game/maps';
+import { getNextMap, LEVEL1_TILE_DATA, LEVEL2_TILE_DATA, PLAYABLE_MAPS } from '../game/maps';
 import { GameMode } from '../game/types';
 import {
   getSnakeDuelConfig,
@@ -237,6 +237,14 @@ describe('Godot TileMap Decoding & Map Integrity', () => {
         expect(closedVisited.has(sk)).toBe(true);
       }
     }
+  });
+
+  it('provides getNextMap to chain islands 1 through 9 sequentially', () => {
+    for (let i = 0; i < PLAYABLE_MAPS.length - 1; i++) {
+      expect(getNextMap(PLAYABLE_MAPS[i].id)?.id).toBe(PLAYABLE_MAPS[i + 1].id);
+    }
+    expect(getNextMap(PLAYABLE_MAPS[PLAYABLE_MAPS.length - 1].id)).toBeNull();
+    expect(getNextMap('unknown')).toBeNull();
   });
 });
 
@@ -629,7 +637,8 @@ describe('High Scores Persistence', () => {
     expect(top9[0]).toEqual({ nick: 'ZEPH', score: 15250 });
     expect(top9[1]).toEqual({ nick: 'P1X', score: 9000 });
     expect(top9[2]).toEqual({ nick: 'UNKN', score: 8500 });
-    expect(sanitizeNick('  ab12cd  ')).toBe('AB12');
+    expect(sanitizeNick('  ab12cd  ')).toBe('AB12CD');
+    expect(sanitizeNick('abcdefghij')).toBe('ABCDEFGH');
     expect(loadHighScores(storage).length).toBe(11);
   });
 });

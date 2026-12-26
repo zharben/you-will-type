@@ -20,7 +20,7 @@ function getDefaultStorage(): ScoreStorage | null {
 }
 
 export function sanitizeNick(raw: string): string {
-  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 4);
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 8);
   return cleaned.length > 0 ? cleaned : 'UNKN';
 }
 
