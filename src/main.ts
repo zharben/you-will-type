@@ -2,11 +2,13 @@ import './style.css';
 import { AudioManager } from './game/audio';
 import { MODE_LABELS } from './game/constants';
 import { GameEngine } from './game/engine';
+import { renderForestRunScene } from './game/forestRunRenderer';
 import { getTopNineScores, saveHighScore } from './game/highScores';
 import { getNextMap, PLAYABLE_MAPS, type PlayableMapMeta } from './game/maps';
 import { GameRenderer, loadSpriteAssets } from './game/renderer';
 import {
   GameMode,
+  type ForestRunState,
   type GameOverSummary,
   type GameSettings,
   type SceneName,
@@ -86,6 +88,7 @@ class YouWillTypeApp {
   private hudBounceTimer: number | null = null;
   private lastGameOver: GameOverSummary | null = null;
   private pendingNextMap: PlayableMapMeta | null = null;
+  private preservePlayerColorOnStart = false;
   private nickValue = '';
 
   // DOM Elements
@@ -152,6 +155,16 @@ class YouWillTypeApp {
   private wsCursorEl: HTMLElement | null = null;
   private wsActiveEls: HTMLElement[] = [];
 
+  private forestModal = document.getElementById('forest-run-modal')!;
+  private forestHp = document.getElementById('forest-hp')!;
+  private forestProgressBadge = document.getElementById('forest-progress-badge')!;
+  private forestCanvas = document.getElementById('forest-canvas') as HTMLCanvasElement;
+  private forestMessage = document.getElementById('forest-message')!;
+  private forestResultOverlay = document.getElementById('forest-result-overlay')!;
+  private forestResultTitle = document.getElementById('forest-result-title')!;
+  private forestResultSub = document.getElementById('forest-result-sub')!;
+  private btnForestContinue = document.getElementById('btn-forest-continue')!;
+
   private sceneGameOver = document.getElementById('scene-gameover')!;
   private goWinWrap = document.getElementById('gameover-win')!;
   private goLoseWrap = document.getElementById('gameover-lose')!;
@@ -190,6 +203,7 @@ class YouWillTypeApp {
         onGuiPress: () => this.triggerHudBounce(),
         onWarRoomChange: (state) => this.syncWarRoomUI(state),
         onWordSearchChange: (state) => this.syncWordSearchUI(state),
+        onForestRunChange: (state) => this.syncForestRunUI(state),
         onGameOver: (summary) => this.enterGameOver(summary),
         onModeChange: () => this.syncVirtualKeyboardVisibility(),
       },
@@ -250,6 +264,15 @@ class YouWillTypeApp {
         this.engine.update(dt);
         this.syncHudValues();
         this.syncWarRoomTimer();
+        if (this.engine.atForestRun) {
+          renderForestRunScene(
+            this.forestCanvas,
+            this.renderer?.getUnitsImage() ?? null,
+            this.engine.forestRun,
+            this.engine.playerColorTier,
+            now / 1000,
+          );
+        }
       }
 
       this.renderer?.render(this.scene, this.engine, now / 1000, dt);
@@ -276,6 +299,9 @@ class YouWillTypeApp {
   private getTargetKeyboardLayout(): VirtualKeyboardLayout {
     if (this.scene === 'gameover' && this.lastGameOver?.win) {
       return 'nick';
+    }
+    if (this.engine.atForestRun) {
+      return 'letters';
     }
     if (this.engine.atWar) {
       return 'war';
@@ -363,6 +389,7 @@ class YouWillTypeApp {
     this.sceneGameOver.classList.add('hidden');
     this.warModal.classList.add('hidden');
     this.wsModal.classList.add('hidden');
+    this.forestModal.classList.add('hidden');
     this.gameHud.classList.add('hidden');
     this.progressStrip.classList.add('hidden');
     this.btnBackMenu.classList.add('hidden');
@@ -494,7 +521,8 @@ class YouWillTypeApp {
     this.gameHud.classList.remove('hidden');
 
     this.engine.snakesMoveOnTypo = this.settings.snakesMoveOnTypo;
-    this.engine.startNewGame(this.settings.selectedMapId);
+    this.engine.startNewGame(this.settings.selectedMapId, this.preservePlayerColorOnStart);
+    this.preservePlayerColorOnStart = false;
     this.mapBadge.textContent = this.engine.currentMap.name;
 
     this.audio.playMusic('game');
@@ -550,6 +578,7 @@ class YouWillTypeApp {
     const nextMap = this.pendingNextMap;
     if (!nextMap) return;
     this.pendingNextMap = null;
+    this.preservePlayerColorOnStart = true;
     this.settings.selectedMapId = nextMap.id;
     persistSettings(this.settings);
     this.renderMapSelector();
@@ -803,12 +832,62 @@ class YouWillTypeApp {
     }
   }
 
+  private syncForestRunUI(state: ForestRunState): void {
+    if (!state.active) {
+      this.forestModal.classList.add('hidden');
+      this.forestResultOverlay.classList.add('hidden');
+      if (this.scene === 'game' && !this.engine.atWar && !this.engine.atWordSearch) {
+        this.gameHud.classList.remove('hidden');
+      }
+      this.syncVirtualKeyboardVisibility();
+      return;
+    }
+
+    this.forestModal.classList.remove('hidden');
+    this.gameHud.classList.add('hidden');
+    this.syncVirtualKeyboardVisibility();
+
+    this.forestHp.innerHTML = '';
+    for (let i = 0; i < state.hp; i++) {
+      const h = document.createElement('span');
+      h.className = 'heart-sprite heart-player';
+      this.forestHp.appendChild(h);
+    }
+
+    this.forestProgressBadge.textContent = `JUMPED ${state.jumpedCount} / ${state.targetJumps}`;
+    this.forestMessage.textContent = state.message;
+    this.forestMessage.className = 'forest-message';
+    if (state.status === 'won') {
+      this.forestMessage.classList.add('correct');
+      this.forestResultTitle.textContent = 'FOREST CLEARED!';
+      this.forestResultTitle.className = 'forest-result-title won';
+      this.forestResultSub.textContent = 'NEW CHARACTER COLOR UNLOCKED!';
+      this.forestResultOverlay.classList.remove('hidden');
+    } else if (state.status === 'lost') {
+      this.forestMessage.classList.add('wrong');
+      this.forestResultTitle.textContent = 'MINI-GAME LOST';
+      this.forestResultTitle.className = 'forest-result-title lost';
+      this.forestResultSub.textContent = 'ALL 3 HEARTS LOST · BACK TO THE ISLAND';
+      this.forestResultOverlay.classList.remove('hidden');
+    } else {
+      this.forestResultOverlay.classList.add('hidden');
+    }
+  }
+
   /* ===================== INPUT HANDLERS ===================== */
 
   private handleVirtualChar(ch: string): void {
     this.audio.unlock();
 
     if (this.scene === 'game') {
+      if (this.engine.atForestRun) {
+        if (this.engine.forestRun.status === 'playing' && /^[a-z]$/i.test(ch)) {
+          const ev = this.engine.handleForestRunKey(ch);
+          if (ev === 'jump' || ev === 'won') this.vkb.flashKey(ch, 'hit');
+          else if (ev === 'miss') this.vkb.flashKey(ch, 'miss');
+        }
+        return;
+      }
       if (this.engine.atWordSearch) {
         if (/^[a-z]$/i.test(ch)) {
           this.engine.typeWordSearchKey(ch);
@@ -933,6 +1012,20 @@ class YouWillTypeApp {
     }
 
     if (this.scene === 'game') {
+      if (this.engine.atForestRun) {
+        if (this.engine.forestRun.status !== 'playing') {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.engine.closeForestRun();
+          }
+        } else if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+          e.preventDefault();
+          const ev = this.engine.handleForestRunKey(e.key);
+          if (ev === 'jump' || ev === 'won') this.vkb.flashKey(e.key, 'hit');
+          else if (ev === 'miss') this.vkb.flashKey(e.key, 'miss');
+        }
+        return;
+      }
       if (this.engine.atWordSearch) {
         if (e.key === 'ArrowUp') {
           e.preventDefault();
@@ -1125,6 +1218,12 @@ class YouWillTypeApp {
       this.audio.unlock();
       this.engine.cancelWordSearch();
       this.audio.playSfx('enter');
+    });
+
+    // Forest Run continue button
+    this.btnForestContinue.addEventListener('click', () => {
+      this.audio.unlock();
+      this.engine.closeForestRun();
     });
 
     // Game Over controls

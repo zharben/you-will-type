@@ -259,6 +259,30 @@
           </div>
         </section>
 
+        <!-- FOREST RUN BONUS MINI-GAME MODAL (triggered at 5 mushrooms in a level) -->
+        <section id="forest-run-modal" class="war-room-overlay forest-overlay hidden" role="dialog" aria-label="Forest Run Mini-Game">
+          <div class="retro-panel forest-board">
+            <div class="forest-header">
+              <div id="forest-hp" class="war-hp-box" aria-label="Forest run health"></div>
+              <span class="forest-title">FOREST RUN!</span>
+              <span id="forest-progress-badge" class="pill pill-mode">JUMPED 0 / 10</span>
+            </div>
+
+            <div class="forest-canvas-wrap">
+              <canvas id="forest-canvas" class="forest-canvas" width="480" height="220"></canvas>
+              <div id="forest-result-overlay" class="forest-result-overlay hidden">
+                <div id="forest-result-title" class="forest-result-title">FOREST CLEARED!</div>
+                <div id="forest-result-sub" class="forest-result-sub">NEW CHARACTER COLOR UNLOCKED!</div>
+                <button id="btn-forest-continue" class="retro-cta blink-text go-btn" type="button">
+                  CONTINUE ↵
+                </button>
+              </div>
+            </div>
+
+            <div id="forest-message" class="forest-message">TYPE THE FLAMING LETTER TO JUMP!</div>
+          </div>
+        </section>
+
         <!-- GAME OVER / VICTORY SCENE -->
         <section id="scene-gameover" class="scene-overlay scene-gameover hidden">
           <div class="gameover-stack">

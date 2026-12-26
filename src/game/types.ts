@@ -108,6 +108,32 @@ export interface WordSearchState {
   messageKind: 'info' | 'correct' | 'wrong';
 }
 
+export interface ForestFlamingLetter {
+  id: number;
+  char: string;
+  x: number;
+  speed: number;
+  state: 'approaching' | 'jumped' | 'hit';
+  flamePhase: number;
+}
+
+export interface ForestRunState {
+  active: boolean;
+  status: 'idle' | 'playing' | 'won' | 'lost';
+  hp: number;
+  maxHp: number;
+  jumpedCount: number;
+  targetJumps: number;
+  scrollX: number;
+  playerRunPhase: number;
+  playerJumpProgress: number;
+  hitFlashTimer: number;
+  letters: ForestFlamingLetter[];
+  spawnCooldown: number;
+  message: string;
+  nextLetterId: number;
+}
+
 export interface WarRoomState {
   active: boolean;
   snakeId: string | null;
@@ -158,6 +184,9 @@ export interface GameHudSnapshot {
   warRoom: WarRoomState;
   atWordSearch: boolean;
   wordSearch: WordSearchState;
+  atForestRun: boolean;
+  forestRun: ForestRunState;
+  playerColorTier: number;
 }
 
 export interface GameOverSummary {

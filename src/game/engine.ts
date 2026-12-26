@@ -2,6 +2,7 @@ import {
   CANT_MOVE,
   DIE_ANIM_DURATION_SEC,
   DIRECTION_OFFSETS,
+  FOREST_SHROOM_TRIGGER,
   INITIAL_PLAYER_HP,
   LETTERS,
   MIXED_SAFE,
@@ -35,9 +36,17 @@ import {
 } from './hex';
 import { PLAYABLE_MAPS, type PlayableMapMeta } from './maps';
 import {
+  createIdleForestRunState,
+  handleForestRunKeyInput,
+  startForestRunState,
+  updateForestRun,
+  type ForestKeyEvent,
+} from './forestRun';
+import {
   GameMode,
   type Direction,
   type FloatingPopup,
+  type ForestRunState,
   type GameHudSnapshot,
   type GameModeValue,
   type GameOverSummary,
@@ -77,6 +86,7 @@ export interface EngineCallbacks {
   onGuiPress?: () => void;
   onWarRoomChange?: (state: WarRoomState) => void;
   onWordSearchChange?: (state: WordSearchState) => void;
+  onForestRunChange?: (state: ForestRunState) => void;
   onGameOver?: (summary: GameOverSummary) => void;
   onModeChange?: (mode: GameModeValue) => void;
 }
@@ -104,6 +114,10 @@ export class GameEngine {
   public warRoom: WarRoomState = createIdleWarRoomState();
   public atWordSearch = false;
   public wordSearch: WordSearchState = createIdleWordSearchState();
+  public atForestRun = false;
+  public forestRun: ForestRunState = createIdleForestRunState();
+  public playerColorTier = 0;
+  private forestMiniGameTriggered = false;
   private pendingGateDirection: Direction | null = null;
   public moveAnim: PlayerMoveAnim | null = null;
   public finishedSummary: GameOverSummary | null = null;
@@ -173,7 +187,7 @@ export class GameEngine {
     }));
   }
 
-  public startNewGame(mapId?: string): void {
+  public startNewGame(mapId?: string, preserveColor = false): void {
     const mapMeta =
       PLAYABLE_MAPS.find((m) => m.id === mapId) ??
       this.currentMap ??
@@ -198,6 +212,12 @@ export class GameEngine {
     this.warRoom = createIdleWarRoomState();
     this.atWordSearch = false;
     this.wordSearch = createIdleWordSearchState();
+    this.atForestRun = false;
+    this.forestRun = createIdleForestRunState();
+    this.forestMiniGameTriggered = false;
+    if (!preserveColor) {
+      this.playerColorTier = 0;
+    }
     this.pendingGateDirection = null;
     this.moveAnim = null;
     this.finishedSummary = null;
@@ -226,6 +246,7 @@ export class GameEngine {
     this.checkSnakes();
     this.callbacks.onWarRoomChange?.(this.warRoom);
     this.callbacks.onWordSearchChange?.(this.wordSearch);
+    this.callbacks.onForestRunChange?.(this.forestRun);
     this.callbacks.onModeChange?.(this.gameMode);
   }
 
@@ -371,7 +392,7 @@ export class GameEngine {
    * Returns 'hit' | 'miss' | 'ignored'.
    */
   public handleMoveKey(rawKey: string): 'hit' | 'miss' | 'ignored' {
-    if (!this.gameIsRunning || this.atWar || this.atWordSearch || this.moveAnim) {
+    if (!this.gameIsRunning || this.atWar || this.atWordSearch || this.atForestRun || this.moveAnim) {
       return 'ignored';
     }
 
@@ -489,6 +510,15 @@ export class GameEngine {
       this.callbacks.onSfx?.('fail');
       this.callbacks.onWarRoomChange?.(this.warRoom);
       this.finishGame(false);
+    }
+
+    // Tick Forest Run mini-game simulation
+    if (this.atForestRun && this.forestRun.active && this.forestRun.status === 'playing') {
+      const ev = updateForestRun(this.forestRun, dt, this.rng);
+      if (ev === 'hit' || ev === 'lost') {
+        this.callbacks.onSfx?.('fail');
+        this.callbacks.onForestRunChange?.(this.forestRun);
+      }
     }
 
     // Animate idle phases
@@ -629,10 +659,12 @@ export class GameEngine {
   }
 
   private checkShrooms(): void {
+    let collectedAny = false;
     for (const shroom of this.shroomsList) {
       if (shroom.removed || shroom.dying) continue;
       if (isAdjacentHex(shroom, this.player)) {
         this.shrooms += 1;
+        collectedAny = true;
         shroom.dying = true;
         shroom.dieElapsed = 0;
         this.callbacks.onSfx?.('shroom');
@@ -641,10 +673,65 @@ export class GameEngine {
         this.spawnPopup(bonusLabel, '#df7126', px.x + 10, px.y - 8);
       }
     }
+
+    if (
+      collectedAny &&
+      !this.forestMiniGameTriggered &&
+      this.shrooms >= FOREST_SHROOM_TRIGGER &&
+      !this.atWar &&
+      !this.atWordSearch &&
+      this.gameIsRunning
+    ) {
+      this.openForestRun();
+    }
+  }
+
+  public openForestRun(): void {
+    if (this.atForestRun) return;
+    this.forestMiniGameTriggered = true;
+    this.gameIsRunning = false;
+    this.atForestRun = true;
+    this.forestRun = startForestRunState(this.rng);
+    this.callbacks.onSfx?.('enter');
+    this.callbacks.onForestRunChange?.(this.forestRun);
+  }
+
+  public handleForestRunKey(rawKey: string): ForestKeyEvent {
+    if (!this.atForestRun || !this.forestRun.active) {
+      return 'ignored';
+    }
+    const ev = handleForestRunKeyInput(this.forestRun, rawKey);
+    if (ev === 'jump') {
+      this.callbacks.onSfx?.('jump');
+    } else if (ev === 'miss') {
+      this.callbacks.onSfx?.('fail');
+    } else if (ev === 'won') {
+      this.playerColorTier += 1;
+      this.callbacks.onSfx?.('win');
+    }
+    this.callbacks.onForestRunChange?.(this.forestRun);
+    return ev;
+  }
+
+  public closeForestRun(): void {
+    if (!this.atForestRun) return;
+    const won = this.forestRun.status === 'won';
+    this.atForestRun = false;
+    this.forestRun = createIdleForestRunState();
+    this.gameIsRunning = true;
+    this.checkLetters();
+    this.turnStartMs = this.nowMs();
+    if (won) {
+      const px = hexToPixel(this.player.x, this.player.y);
+      this.spawnPopup('NEW COLOR!', '#99e550', px.x + 10, px.y - 12);
+    }
+    this.callbacks.onForestRunChange?.(this.forestRun);
+    // In case a snake was already adjacent after collecting the 5th shroom
+    this.checkSnakes();
   }
 
   private checkSnakes(): void {
-    if (this.atWar || !this.gameIsRunning) return;
+    if (this.atWar || this.atForestRun || !this.gameIsRunning) return;
     for (const snake of this.snakes) {
       if (snake.removed || snake.dying) continue;
       if (isAdjacentHex(snake, this.player)) {
@@ -945,6 +1032,9 @@ export class GameEngine {
       warRoom: this.warRoom,
       atWordSearch: this.atWordSearch,
       wordSearch: this.wordSearch,
+      atForestRun: this.atForestRun,
+      forestRun: this.forestRun,
+      playerColorTier: this.playerColorTier,
     };
   }
 }

@@ -19,6 +19,11 @@ import {
 } from '../game/constants';
 import { GameEngine } from '../game/engine';
 import {
+  handleForestRunKeyInput,
+  startForestRunState,
+  updateForestRun,
+} from '../game/forestRun';
+import {
   cellKey,
   decodeGodotTileData,
   getNeighborCoord,
@@ -787,5 +792,89 @@ describe('Word Search Gate Challenges', () => {
     engine.flushMoveAnimation();
     expect(engine.player.x).toBe(gate.x);
     expect(engine.player.y).toBe(gate.y);
+  });
+});
+
+describe('Forest Run Bonus Mini-Game', () => {
+  it('starts automatically when collecting 5 mushrooms within a level and unlocks a new player color on 10 jumps', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(31),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level2'); // 16 shrooms available
+    for (const s of engine.snakes) s.removed = true;
+    expect(engine.playerColorTier).toBe(0);
+    expect(engine.atForestRun).toBe(false);
+
+    // Collect 5 shrooms by stepping adjacent to each uncollected shroom
+    const checkShrooms = () => (engine as unknown as { checkShrooms: () => void }).checkShrooms();
+    const moveAdjacentToShroom = (sh: { x: number; y: number }) => {
+      const adj = getNeighbors(sh.x, sh.y)[0];
+      engine.player.x = adj.x;
+      engine.player.y = adj.y;
+      checkShrooms();
+    };
+
+    for (const sh of engine.shroomsList) {
+      if (sh.dying || sh.removed) continue;
+      if (engine.shrooms >= 5) break;
+      moveAdjacentToShroom(sh);
+      if (engine.shrooms < 5) {
+        expect(engine.atForestRun).toBe(false);
+      }
+    }
+
+    expect(engine.shrooms).toBeGreaterThanOrEqual(5);
+    expect(engine.atForestRun).toBe(true);
+    expect(engine.forestRun.hp).toBe(3);
+    expect(engine.forestRun.targetJumps).toBe(10);
+
+    // Jump over 10 flaming letters by typing each approaching letter
+    let jumps = 0;
+    let ticks = 0;
+    while (jumps < 10 && ticks < 400) {
+      const approaching = engine.forestRun.letters.find((l) => l.state === 'approaching');
+      if (approaching) {
+        const res = engine.handleForestRunKey(approaching.char);
+        expect(res === 'jump' || res === 'won').toBe(true);
+        jumps++;
+      } else {
+        engine.update(0.1);
+        ticks++;
+      }
+    }
+
+    expect(jumps).toBe(10);
+    expect(engine.forestRun.status).toBe('won');
+    expect(engine.playerColorTier).toBe(1);
+
+    engine.closeForestRun();
+    expect(engine.atForestRun).toBe(false);
+    expect(engine.gameIsRunning).toBe(true);
+  });
+
+  it('loses the mini-game after missing 3 flaming letters without changing player color', () => {
+    const rng = createDeterministicRng(44);
+    const state = startForestRunState(rng);
+    expect(state.hp).toBe(3);
+
+    // Wrong key returns 'miss' without instantly losing a heart
+    const wrongKey = state.letters[0].char === 'A' ? 'B' : 'A';
+    expect(handleForestRunKeyInput(state, wrongKey)).toBe('miss');
+    expect(state.hp).toBe(3);
+
+    let lost = false;
+    for (let i = 0; i < 120; i++) {
+      const ev = updateForestRun(state, 0.25, rng);
+      if (ev === 'lost') {
+        lost = true;
+        break;
+      }
+    }
+
+    expect(lost).toBe(true);
+    expect(state.hp).toBe(0);
+    expect(state.status).toBe('lost');
   });
 });

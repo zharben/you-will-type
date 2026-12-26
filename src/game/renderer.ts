@@ -1,6 +1,7 @@
 import {
   CLEAR_COLOR,
   DIE_ANIM_DURATION_SEC,
+  PLAYER_COLOR_FILTERS,
   TILE_BARRIER,
   TILE_GATE_LOCKED,
   TILE_GATE_OPEN,
@@ -263,8 +264,8 @@ export class GameRenderer {
       item.draw();
     }
 
-    // 4. Floating keycap letters around the player (hidden during hop, war room, or word search)
-    if (!engine.moveAnim && !engine.atWar && !engine.atWordSearch && engine.gameIsRunning) {
+    // 4. Floating keycap letters around the player (hidden during hop, war room, word search, or forest run)
+    if (!engine.moveAnim && !engine.atWar && !engine.atWordSearch && !engine.atForestRun && engine.gameIsRunning) {
       const basePx = hexToPixel(engine.player.x, engine.player.y);
       for (const slot of engine.letters) {
         if (!slot.visible) continue;
@@ -292,7 +293,7 @@ export class GameRenderer {
     ctx.restore();
 
     // 6. Screen-space offscreen city compass markers (helps tremendously on tablets & phones!)
-    if (!engine.atWar && !engine.atWordSearch && engine.gameIsRunning) {
+    if (!engine.atWar && !engine.atWordSearch && !engine.atForestRun && engine.gameIsRunning) {
       this.renderOffscreenCityArrows(engine, zoom, timeSec);
     }
   }
@@ -416,9 +417,15 @@ export class GameRenderer {
     );
   }
 
+  public getUnitsImage(): HTMLImageElement {
+    return this.assets.units;
+  }
+
   private drawPlayer(engine: GameEngine): void {
     const ent = engine.player;
     const basePx = hexToPixel(ent.x, ent.y);
+    const colorFilter =
+      PLAYER_COLOR_FILTERS[engine.playerColorTier % PLAYER_COLOR_FILTERS.length];
 
     if (!engine.moveAnim) {
       const bob = ent.animPhase >= 0.2 && ent.animPhase < 0.4 ? 1 : 0;
@@ -431,6 +438,7 @@ export class GameRenderer {
         1,
         Math.round(basePx.x + 2),
         Math.round(basePx.y - 4),
+        colorFilter,
       );
       return;
     }
@@ -450,6 +458,7 @@ export class GameRenderer {
       1,
       Math.round(curPx.x + 2),
       Math.round(curPx.y - 4),
+      colorFilter,
     );
   }
 
@@ -462,6 +471,7 @@ export class GameRenderer {
     opacity: number,
     shadowX = sx,
     shadowY = sy,
+    spriteFilter = 'none',
   ): void {
     const ctx = this.ctx;
     const img = this.assets.units;
@@ -488,6 +498,9 @@ export class GameRenderer {
 
     const col = frame % 4;
     const row = Math.floor(frame / 4);
+    if (spriteFilter !== 'none') {
+      ctx.filter = spriteFilter;
+    }
     if (flipH) {
       ctx.translate(sx + UNIT_W, sy);
       ctx.scale(-1, 1);

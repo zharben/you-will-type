@@ -110,6 +110,17 @@ export const INITIAL_PLAYER_HP = 3;
 export const INITIAL_SNAKE_HP = 3;
 export const SNAKE_WORDS_COUNT = 3;
 
+// Forest Run mini-game settings
+export const FOREST_SHROOM_TRIGGER = 5;
+export const FOREST_TARGET_JUMPS = 10;
+export const FOREST_INITIAL_HP = 3;
+export const PLAYER_COLOR_FILTERS: readonly string[] = [
+  'none',
+  'hue-rotate(135deg) saturate(1.55) brightness(1.08)', // Emerald / Aqua
+  'hue-rotate(205deg) saturate(1.85) brightness(1.12)', // Golden Flame
+  'hue-rotate(290deg) saturate(1.7) brightness(1.08)',  // Royal Violet
+];
+
 // Movement animation duration (entity.tscn length=1.5 at playback/speed=4.0 => 0.375s;
 // the hop lands at t=1.0/4.0 = 0.25s and fades slightly until 0.375s; we make it crisp ~0.26s)
 export const MOVE_ANIM_DURATION_SEC = 0.26;
