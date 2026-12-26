@@ -26,6 +26,11 @@ const EMBER_COLORS = ['#fff176', '#f57f17', '#ff5722'] as const;
 export type ForestUpdateEvent = 'none' | 'hit' | 'lost';
 export type ForestKeyEvent = 'ignored' | 'jump' | 'miss' | 'won';
 
+export function getForestSpeedMultiplier(levelNumber: number): number {
+  const lvl = Math.max(1, levelNumber);
+  return Number((0.65 + (lvl - 1) * 0.14).toFixed(2));
+}
+
 export function createIdleForestRunState(): ForestRunState {
   return {
     active: false,
@@ -34,6 +39,8 @@ export function createIdleForestRunState(): ForestRunState {
     maxHp: FOREST_INITIAL_HP,
     jumpedCount: 0,
     targetJumps: FOREST_TARGET_JUMPS,
+    levelNumber: 1,
+    speedMultiplier: getForestSpeedMultiplier(1),
     scrollX: 0,
     playerRunPhase: 0,
     playerJumpProgress: 0,
@@ -89,7 +96,7 @@ function spawnSmokeBurst(
 
 function spawnFlamingLetter(state: ForestRunState, rng: () => number): ForestFlamingLetter {
   const ch = LETTERS[Math.floor(rng() * LETTERS.length)].toUpperCase();
-  const speed = BASE_LETTER_SPEED + state.jumpedCount * SPEED_PER_JUMP;
+  const speed = (BASE_LETTER_SPEED + state.jumpedCount * SPEED_PER_JUMP) * state.speedMultiplier;
   const letter: ForestFlamingLetter = {
     id: state.nextLetterId++,
     char: ch,
@@ -102,7 +109,12 @@ function spawnFlamingLetter(state: ForestRunState, rng: () => number): ForestFla
   return letter;
 }
 
-export function startForestRunState(rng: () => number = Math.random): ForestRunState {
+export function startForestRunState(
+  rng: () => number = Math.random,
+  levelNumber = 1,
+): ForestRunState {
+  const lvl = Math.max(1, levelNumber);
+  const speedMultiplier = getForestSpeedMultiplier(lvl);
   const state: ForestRunState = {
     active: true,
     status: 'playing',
@@ -110,13 +122,15 @@ export function startForestRunState(rng: () => number = Math.random): ForestRunS
     maxHp: FOREST_INITIAL_HP,
     jumpedCount: 0,
     targetJumps: FOREST_TARGET_JUMPS,
+    levelNumber: lvl,
+    speedMultiplier,
     scrollX: 0,
     playerRunPhase: 0,
     playerJumpProgress: 0,
     hitFlashTimer: 0,
     letters: [],
     smokeParticles: [],
-    spawnCooldown: 1.55,
+    spawnCooldown: 1.55 / Math.sqrt(speedMultiplier),
     message: 'TYPE THE FLAMING LETTER TO PUFF IT!',
     nextLetterId: 1,
   };
@@ -137,9 +151,9 @@ export function updateForestRun(
   }
 
   const dt = Math.max(0, dtSec);
-  const speedMult = 1 + state.jumpedCount * 0.04;
+  const speedMult = state.speedMultiplier * (1 + state.jumpedCount * 0.04);
   state.scrollX += BASE_SCROLL_SPEED * speedMult * dt;
-  state.playerRunPhase = (state.playerRunPhase + dt * 6.5) % 1;
+  state.playerRunPhase = (state.playerRunPhase + dt * 6.5 * state.speedMultiplier) % 1;
 
   if (state.hitFlashTimer > 0) {
     state.hitFlashTimer = Math.max(0, state.hitFlashTimer - dt);
@@ -202,8 +216,8 @@ export function updateForestRun(
   const hasRoom = state.letters.length === 0 || rightmost < FOREST_W - 185;
   if (state.spawnCooldown <= 0 && hasRoom) {
     spawnFlamingLetter(state, rng);
-    const baseCd = Math.max(1.0, 1.85 - state.jumpedCount * 0.05);
-    state.spawnCooldown = baseCd + rng() * 0.3;
+    const baseCd = Math.max(0.85, 1.85 - state.jumpedCount * 0.05) / Math.sqrt(state.speedMultiplier);
+    state.spawnCooldown = baseCd + rng() * 0.25;
   }
 
   return event;

@@ -136,6 +136,8 @@ export interface ForestRunState {
   maxHp: number;
   jumpedCount: number;
   targetJumps: number;
+  levelNumber: number;
+  speedMultiplier: number;
   scrollX: number;
   playerRunPhase: number;
   playerJumpProgress: number;

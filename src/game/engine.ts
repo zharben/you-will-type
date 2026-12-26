@@ -134,7 +134,7 @@ export class GameEngine {
   public atForestRun = false;
   public forestRun: ForestRunState = createIdleForestRunState();
   public playerColorTier = 0;
-  private forestMiniGameTriggered = false;
+  private lastForestShroomMilestone = 0;
   private pendingGateDirection: Direction | null = null;
   public moveAnim: PlayerMoveAnim | null = null;
   public finishedSummary: GameOverSummary | null = null;
@@ -231,7 +231,7 @@ export class GameEngine {
     this.wordSearch = createIdleWordSearchState();
     this.atForestRun = false;
     this.forestRun = createIdleForestRunState();
-    this.forestMiniGameTriggered = false;
+    this.lastForestShroomMilestone = 0;
     if (!preserveColor) {
       this.playerColorTier = 0;
     }
@@ -985,24 +985,25 @@ export class GameEngine {
       }
     }
 
+    const milestone = Math.floor(this.shrooms / FOREST_SHROOM_TRIGGER) * FOREST_SHROOM_TRIGGER;
     if (
       collectedAny &&
-      !this.forestMiniGameTriggered &&
-      this.shrooms >= FOREST_SHROOM_TRIGGER &&
+      milestone > this.lastForestShroomMilestone &&
       !this.atWar &&
       !this.atWordSearch &&
       this.gameIsRunning
     ) {
+      this.lastForestShroomMilestone = milestone;
       this.openForestRun();
     }
   }
 
   public openForestRun(): void {
     if (this.atForestRun) return;
-    this.forestMiniGameTriggered = true;
+    const levelNumber = getLevelNumberFromMapId(this.currentMap.id);
     this.gameIsRunning = false;
     this.atForestRun = true;
-    this.forestRun = startForestRunState(this.rng);
+    this.forestRun = startForestRunState(this.rng, levelNumber);
     this.callbacks.onSfx?.('enter');
     this.callbacks.onForestRunChange?.(this.forestRun);
   }

@@ -20,6 +20,7 @@ import {
 } from '../game/constants';
 import { GameEngine } from '../game/engine';
 import {
+  getForestSpeedMultiplier,
   handleForestRunKeyInput,
   startForestRunState,
   updateForestRun,
@@ -934,6 +935,58 @@ describe('Forest Run Bonus Mini-Game', () => {
     expect(lost).toBe(true);
     expect(state.hp).toBe(0);
     expect(state.status).toBe('lost');
+  });
+
+  it('triggers again at multiples of 5 mushrooms (5, 10, 15...) and scales speed up by level', () => {
+    // Speed starts slow on level 1 and strictly increases on higher levels
+    let prevSpeed = 0;
+    for (let lvl = 1; lvl <= 9; lvl++) {
+      const mult = getForestSpeedMultiplier(lvl);
+      const state = startForestRunState(createDeterministicRng(lvl), lvl);
+      expect(state.speedMultiplier).toBe(mult);
+      expect(state.letters[0].speed).toBeGreaterThan(prevSpeed);
+      prevSpeed = state.letters[0].speed;
+    }
+    expect(getForestSpeedMultiplier(1)).toBeLessThan(1);
+    expect(getForestSpeedMultiplier(9)).toBeGreaterThan(1.5);
+
+    // Verify triggering at BOTH 5 and 10 mushrooms within level2 (16 shrooms)
+    const engine = new GameEngine({
+      rng: createDeterministicRng(52),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level2');
+    for (const s of engine.snakes) s.removed = true;
+    const checkShrooms = () => (engine as unknown as { checkShrooms: () => void }).checkShrooms();
+
+    const collectUntil = (target: number) => {
+      for (const sh of engine.shroomsList) {
+        if (sh.dying || sh.removed) continue;
+        if (engine.shrooms >= target) break;
+        const adj = getNeighbors(sh.x, sh.y)[0];
+        engine.player.x = adj.x;
+        engine.player.y = adj.y;
+        checkShrooms();
+      }
+    };
+
+    collectUntil(5);
+    expect(engine.shrooms).toBeGreaterThanOrEqual(5);
+    expect(engine.atForestRun).toBe(true);
+    engine.closeForestRun();
+    expect(engine.atForestRun).toBe(false);
+
+    // Collecting 6–9 does not re-trigger
+    collectUntil(9);
+    if (engine.shrooms < 10) {
+      expect(engine.atForestRun).toBe(false);
+    }
+
+    // Reaching 10 triggers the Forest Run again!
+    collectUntil(10);
+    expect(engine.shrooms).toBeGreaterThanOrEqual(10);
+    expect(engine.atForestRun).toBe(true);
   });
 });
 
