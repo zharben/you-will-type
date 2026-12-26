@@ -35,6 +35,7 @@ import {
   type DecodedTile,
 } from './hex';
 import { PLAYABLE_MAPS, type PlayableMapMeta } from './maps';
+import { buildCityRoadNetwork, type RoadNetwork } from './roads';
 import {
   createIdleForestRunState,
   handleForestRunKeyInput,
@@ -107,6 +108,7 @@ export class GameEngine {
   public letters: LetterSlot[] = [];
   public triggers: TriggerTile[] = [];
   public gates: GateTile[] = [];
+  public roadNetwork: RoadNetwork = { edges: [], roadCells: new Set() };
   public popups: FloatingPopup[] = [];
 
   public gameIsRunning = false;
@@ -231,6 +233,11 @@ export class GameEngine {
     this.letters = this.createLetterSlots();
 
     this.autoSpawnEntities();
+    this.roadNetwork = buildCityRoadNetwork(
+      this.terrain,
+      { x: mapMeta.startX, y: mapMeta.startY },
+      this.triggers.map((t) => ({ x: t.x, y: t.y })),
+    );
     this.rebuildSortedTiles();
 
     this.randomizeLetters();

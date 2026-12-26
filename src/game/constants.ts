@@ -101,6 +101,11 @@ export const TILE_TRIGGER_EMPTY = 20;
 export const TILE_BARRIER = 33;
 export const TILE_GATE_LOCKED = 34;
 export const TILE_GATE_OPEN = 35;
+export const TILE_ROAD_AUTO = 36;
+
+export const ROAD_TILE_IDS: ReadonlySet<number> = new Set([
+  8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, TILE_ROAD_AUTO,
+]);
 
 // Exact blocked terrain tile IDs from game.tscn + fortified barriers
 export const CANT_MOVE: ReadonlySet<number> = new Set([-1, 0, 1, 2, 6, 7, TILE_BARRIER]);
@@ -191,6 +196,7 @@ export const TILESET_REGIONS: Readonly<Record<number, TileRegion>> = {
   30: { name: 'forest3', x: 40, y: 88, w: 20, h: 22 },
   31: { name: 'forest4', x: 20, y: 66, w: 20, h: 22 },
   32: { name: 'forest5', x: 40, y: 110, w: 20, h: 22 },
+  36: { name: 'road_auto', x: 20, y: 22, w: 20, h: 22 },
 };
 
 // Default seeded high scores from menu.tscn

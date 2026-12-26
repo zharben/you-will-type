@@ -13,6 +13,7 @@ import {
   TILE_BARRIER,
   TILE_GATE_LOCKED,
   TILE_GATE_OPEN,
+  TILE_ROAD_AUTO,
   TILE_TRIGGER,
   TILE_TRIGGER_EMPTY,
   WORDS_BANK,
@@ -250,6 +251,55 @@ describe('Godot TileMap Decoding & Map Integrity', () => {
     }
     expect(getNextMap(PLAYABLE_MAPS[PLAYABLE_MAPS.length - 1].id)).toBeNull();
     expect(getNextMap('unknown')).toBeNull();
+  });
+
+  it('connects start and every city with a continuous road network on all 9 levels', () => {
+    for (let i = 0; i < PLAYABLE_MAPS.length; i++) {
+      const map = PLAYABLE_MAPS[i];
+      const engine = new GameEngine({ rng: createDeterministicRng(100 + i), nowMs: () => 1000 });
+      engine.startNewGame(map.id);
+
+      expect(engine.roadNetwork.edges.length).toBeGreaterThan(0);
+
+      // Every road edge must connect two adjacent walkable hexes
+      const adj = new Map<string, Set<string>>();
+      for (const edge of engine.roadNetwork.edges) {
+        expect(isAdjacentHex(edge.from, edge.to)).toBe(true);
+        expect(CANT_MOVE.has(engine.getCell(edge.from.x, edge.from.y))).toBe(false);
+        expect(CANT_MOVE.has(engine.getCell(edge.to.x, edge.to.y))).toBe(false);
+
+        const ka = cellKey(edge.from.x, edge.from.y);
+        const kb = cellKey(edge.to.x, edge.to.y);
+        if (!adj.has(ka)) adj.set(ka, new Set());
+        if (!adj.has(kb)) adj.set(kb, new Set());
+        adj.get(ka)!.add(kb);
+        adj.get(kb)!.add(ka);
+      }
+
+      // BFS solely along road edges from (0, 0) must reach every city
+      const visited = new Set<string>([cellKey(map.startX, map.startY)]);
+      const queue = [cellKey(map.startX, map.startY)];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const next of adj.get(cur) ?? []) {
+          if (!visited.has(next)) {
+            visited.add(next);
+            queue.push(next);
+          }
+        }
+      }
+
+      for (const trig of engine.triggers) {
+        expect(visited.has(cellKey(trig.x, trig.y))).toBe(true);
+      }
+
+      // Generated levels (3–9) also persist TILE_ROAD_AUTO in tileData
+      if (i >= 2) {
+        const rawCells = decodeGodotTileData(map.tileData);
+        const autoRoadCount = [...rawCells.values()].filter((t) => t === TILE_ROAD_AUTO).length;
+        expect(autoRoadCount).toBeGreaterThan(0);
+      }
+    }
   });
 });
 

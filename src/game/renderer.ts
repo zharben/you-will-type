@@ -6,6 +6,9 @@ import {
   TILE_GATE_LOCKED,
   TILE_GATE_OPEN,
   TILE_H,
+  TILE_ROAD_AUTO,
+  TILE_TRIGGER,
+  TILE_TRIGGER_EMPTY,
   TILE_W,
   TILESET_REGIONS,
   UNIT_H,
@@ -198,6 +201,9 @@ export class GameRenderer {
     // 1. Hex terrain tiles (back-to-front y-sorted)
     this.drawTileList(engine.sortedTiles);
 
+    // 1.5. Seamless city-to-city road paths tucked cleanly under city temples & gate arches
+    this.drawRoadNetwork(engine);
+
     // 2. Subtle pulsing highlight halo on unvisited city triggers and locked gates
     const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5);
     for (const trig of engine.triggers) {
@@ -298,6 +304,62 @@ export class GameRenderer {
     }
   }
 
+  private drawRoadNetwork(engine: GameEngine): void {
+    const edges = engine.roadNetwork.edges;
+    if (edges.length === 0) return;
+    const ctx = this.ctx;
+    const hexImg = this.assets.hexes;
+
+    const center = (x: number, y: number) => {
+      const p = hexToPixel(x, y);
+      return { x: p.x + 10, y: p.y + 8.5 };
+    };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 1. Warm tan dirt roadbed so paths read cleanly across grass, dunes, and woods
+    ctx.strokeStyle = '#d09e68';
+    ctx.lineWidth = 6.2;
+    ctx.beginPath();
+    for (const edge of edges) {
+      const a = center(edge.from.x, edge.from.y);
+      const b = center(edge.to.x, edge.to.y);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+
+    // 2. Crisp dark-slate road line matching the original tileset's road art
+    ctx.strokeStyle = '#1b1a2e';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    for (const edge of edges) {
+      const a = center(edge.from.x, edge.from.y);
+      const b = center(edge.to.x, edge.to.y);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Re-stamp city temples, start platform, and gate arches over the road endpoints
+    for (const tile of engine.sortedTiles) {
+      if (tile.tileId === TILE_GATE_LOCKED || tile.tileId === TILE_GATE_OPEN) {
+        const p = hexToPixel(tile.x, tile.y);
+        this.drawGateHex(p.x, p.y, tile.tileId === TILE_GATE_OPEN);
+      } else if (TILE_TRIGGER.includes(tile.tileId) || tile.tileId === TILE_TRIGGER_EMPTY) {
+        const region = TILESET_REGIONS[tile.tileId];
+        if (region) {
+          const p = hexToPixel(tile.x, tile.y);
+          ctx.drawImage(hexImg, region.x, region.y, region.w, region.h, p.x, p.y, TILE_W, TILE_H);
+        }
+      }
+    }
+  }
+
   private drawTileList(tiles: readonly DecodedTile[]): void {
     const ctx = this.ctx;
     const hexImg = this.assets.hexes;
@@ -316,6 +378,12 @@ export class GameRenderer {
           ctx.drawImage(hexImg, groundRegion.x, groundRegion.y, groundRegion.w, groundRegion.h, p.x, p.y, TILE_W, TILE_H);
         }
         this.drawGateHex(p.x, p.y, tile.tileId === TILE_GATE_OPEN);
+        continue;
+      }
+      if (tile.tileId === TILE_ROAD_AUTO) {
+        if (groundRegion) {
+          ctx.drawImage(hexImg, groundRegion.x, groundRegion.y, groundRegion.w, groundRegion.h, p.x, p.y, TILE_W, TILE_H);
+        }
         continue;
       }
       const region = TILESET_REGIONS[tile.tileId];

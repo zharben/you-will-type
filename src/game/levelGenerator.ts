@@ -3,12 +3,14 @@ import {
   TILE_BARRIER,
   TILE_GATE_LOCKED,
   TILE_GRASS,
+  TILE_ROAD_AUTO,
   TILE_SHROOM,
   TILE_SNAKE,
   TILE_TRIGGER,
   TILE_TRIGGER_EMPTY,
 } from './constants';
 import { cellKey, getNeighbors, hexDistance } from './hex';
+import { buildCityRoadNetwork } from './roads';
 import type { HexCoord } from './types';
 
 export interface IslandLobe {
@@ -450,6 +452,17 @@ export function generateLevelTileData(spec: LevelSpec): readonly number[] {
       }
 
       if (!placedForCity) continue;
+    }
+  }
+
+  // 4.75. Paint connected road tiles between start and all cities (preserving start/cities/gates)
+  const roadNet = buildCityRoadNetwork(cells, { x: 0, y: 0 }, cities);
+  for (const rk of roadNet.roadCells) {
+    if (rk === cellKey(0, 0)) continue;
+    if (cityKeySet.has(rk) || gateKeySet.has(rk)) continue;
+    const existing = cells.get(rk);
+    if (existing !== undefined && !CANT_MOVE.has(existing)) {
+      cells.set(rk, TILE_ROAD_AUTO);
     }
   }
 
