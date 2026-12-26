@@ -37,6 +37,14 @@ import {
 import { PLAYABLE_MAPS, type PlayableMapMeta } from './maps';
 import { buildCityRoadNetwork, type RoadNetwork } from './roads';
 import {
+  buildStepsForWord,
+  createFadingLetters,
+  generateRoadToken,
+  getConnectedRoadDirections,
+  getDirectionBetween,
+  traceRoadBranchPath,
+} from './roadWords';
+import {
   createIdleForestRunState,
   handleForestRunKeyInput,
   startForestRunState,
@@ -46,6 +54,7 @@ import {
 import {
   GameMode,
   type Direction,
+  type FadingRoadLetter,
   type FloatingPopup,
   type ForestRunState,
   type GameHudSnapshot,
@@ -55,6 +64,7 @@ import {
   type GridCoord,
   type LetterSlot,
   type PlayerMoveAnim,
+  type RoadWordBranch,
   type SfxName,
   type TriggerTile,
   type WarRoomState,
@@ -109,7 +119,12 @@ export class GameEngine {
   public triggers: TriggerTile[] = [];
   public gates: GateTile[] = [];
   public roadNetwork: RoadNetwork = { edges: [], roadCells: new Set() };
+  public roadBranches: RoadWordBranch[] = [];
+  public fadingRoadLetters: FadingRoadLetter[] = [];
   public popups: FloatingPopup[] = [];
+  private activeRoadWalk: { branch: RoadWordBranch } | null = null;
+  private pendingRoadStep: { branch: RoadWordBranch; nextStepIndex: number } | null = null;
+  private roadOrigin: { x: number; y: number } | null = null;
 
   public gameIsRunning = false;
   public atWar = false;
@@ -238,10 +253,15 @@ export class GameEngine {
       { x: mapMeta.startX, y: mapMeta.startY },
       this.triggers.map((t) => ({ x: t.x, y: t.y })),
     );
+    this.roadBranches = [];
+    this.fadingRoadLetters = [];
+    this.activeRoadWalk = null;
+    this.pendingRoadStep = null;
     this.rebuildSortedTiles();
 
     this.randomizeLetters();
     this.checkLetters();
+    this.refreshRoadWords();
 
     const startPx = hexToPixel(this.player.x, this.player.y);
     this.cameraX = startPx.x + 10;
@@ -386,12 +406,121 @@ export class GameEngine {
   }
 
   public getVisibleLetters(): string[] {
+    if (this.activeRoadWalk) {
+      const expected = this.activeRoadWalk.branch.word[this.activeRoadWalk.branch.stepIndex];
+      const offRoad = this.letters
+        .filter((s) => s.visible && !this.roadBranches.some((b) => b.direction === s.direction))
+        .map((s) => s.letter);
+      return expected ? [expected, ...offRoad] : offRoad;
+    }
     return this.letters.filter((s) => s.visible).map((s) => s.letter);
   }
 
   public getSlotForLetter(letter: string): LetterSlot | undefined {
     const lower = letter.toLowerCase();
     return this.letters.find((s) => s.visible && s.letter === lower);
+  }
+
+  /**
+   * Builds road word branches leaving the player's current hex when standing on a road.
+   * When multiple road directions are available, randomly expands one full word and shows
+   * only the first letter of each other road direction's word.
+   */
+  public refreshRoadWords(): void {
+    this.roadBranches = [];
+    this.activeRoadWalk = null;
+    this.pendingRoadStep = null;
+    this.roadOrigin = null;
+
+    const roadDirs = getConnectedRoadDirections(
+      { x: this.player.x, y: this.player.y },
+      this.roadNetwork,
+      (x, y) => this.isBlockedForPlayer(x, y),
+    );
+    if (roadDirs.length === 0) return;
+
+    const usedStarts = new Set<string>();
+    const branches: RoadWordBranch[] = [];
+
+    for (const dir of roadDirs) {
+      const slot = this.letters.find((s) => s.direction === dir);
+      const path = traceRoadBranchPath(
+        { x: this.player.x, y: this.player.y },
+        dir,
+        this.roadNetwork,
+        this.terrain,
+        8,
+      );
+      if (path.length === 0) continue;
+
+      const word = generateRoadToken(
+        this.gameMode,
+        slot?.letter ?? null,
+        usedStarts,
+        path.length,
+        this.rng,
+      );
+      usedStarts.add(word[0]);
+      if (slot) {
+        slot.letter = word[0];
+        slot.visible = true;
+      }
+
+      branches.push({
+        direction: dir,
+        word,
+        expanded: false,
+        steps: buildStepsForWord({ x: this.player.x, y: this.player.y }, word, path),
+        stepIndex: 0,
+      });
+    }
+
+    if (branches.length === 0) return;
+
+    // Pick one random road direction to expand; others show only their first letter
+    const expandIdx = Math.floor(this.rng() * branches.length);
+    branches[expandIdx].expanded = true;
+    this.roadBranches = branches;
+    this.roadOrigin = { x: this.player.x, y: this.player.y };
+
+    // Ensure non-road visible slots don't collide with any road branch starting letter
+    const pool =
+      this.gameMode === GameMode.LETTERS
+        ? LETTERS
+        : this.gameMode === GameMode.NUMBERS
+          ? NUMBERS
+          : MIXED_SAFE;
+
+    for (const slot of this.letters) {
+      if (!slot.visible) continue;
+      if (branches.some((b) => b.direction === slot.direction)) continue;
+      if (usedStarts.has(slot.letter)) {
+        const replacement = pool.find((ch) => !usedStarts.has(ch));
+        if (replacement) {
+          slot.letter = replacement;
+        }
+      }
+      usedStarts.add(slot.letter);
+    }
+  }
+
+  /**
+   * Flips the expanded road word to `targetBranch`, fading away the trailing letters
+   * of any previously expanded road branch so only its first letter remains.
+   */
+  public flipRoadBranch(targetBranch: RoadWordBranch): void {
+    for (const b of this.roadBranches) {
+      if (b === targetBranch) continue;
+      if (b.expanded) {
+        this.fadingRoadLetters.push(...createFadingLetters(b));
+        b.expanded = false;
+      }
+    }
+    targetBranch.expanded = true;
+    targetBranch.stepIndex = 0;
+    this.activeRoadWalk = null;
+    this.pendingRoadStep = null;
+    this.callbacks.onSfx?.('enter');
   }
 
   /**
@@ -410,43 +539,169 @@ export class GameEngine {
 
     this.callbacks.onGuiPress?.();
 
-    const matchedSlot = this.getSlotForLetter(hit);
-    if (matchedSlot) {
-      const dest = getNeighborCoord(this.player.x, this.player.y, matchedSlot.direction);
-      const lockedGate = this.gates.find((g) => !g.unlocked && g.x === dest.x && g.y === dest.y);
-      if (lockedGate) {
-        this.openWordSearch(lockedGate, matchedSlot.direction);
+    // Clear stale road words if player coordinates changed externally
+    if (
+      this.roadBranches.length > 0 &&
+      this.roadOrigin &&
+      (this.roadOrigin.x !== this.player.x || this.roadOrigin.y !== this.player.y)
+    ) {
+      this.roadBranches = [];
+      this.activeRoadWalk = null;
+      this.pendingRoadStep = null;
+      this.roadOrigin = null;
+    }
+
+    // 1. Mid-word road stepping: pressing the next character advances along the road word
+    if (this.activeRoadWalk) {
+      const branch = this.activeRoadWalk.branch;
+      const expected = branch.word[branch.stepIndex];
+      if (hit === expected) {
+        const targetStep = branch.steps[branch.stepIndex];
+        const lockedGate = this.gates.find(
+          (g) => !g.unlocked && g.x === targetStep.x && g.y === targetStep.y,
+        );
+        if (lockedGate) {
+          const dir = getDirectionBetween(this.player, targetStep);
+          if (dir) {
+            this.openWordSearch(lockedGate, dir);
+            return 'hit';
+          }
+        }
+
+        this.registerReactionTime();
+        const gained = this.dirty ? POINTS_DIRTY : POINTS_PERFECT;
+        if (!this.dirty) {
+          this.baseScore += POINTS_PERFECT;
+        } else {
+          this.dirty = false;
+          this.baseScore += POINTS_DIRTY;
+        }
+
+        const startPx = hexToPixel(this.player.x, this.player.y);
+        const dir = getDirectionBetween(this.player, targetStep);
+        if (dir && !this.isBlockedForPlayer(targetStep.x, targetStep.y)) {
+          this.callbacks.onSfx?.('jump');
+          const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === dir)!;
+          this.player.frame = dirMeta.frame;
+          this.player.flipH = dirMeta.flipH;
+          this.pendingRoadStep = { branch, nextStepIndex: branch.stepIndex + 1 };
+          this.moveAnim = {
+            direction: dir,
+            elapsed: 0,
+            duration: MOVE_ANIM_DURATION_SEC,
+            startPixelX: startPx.x,
+            startPixelY: startPx.y,
+          };
+          this.spawnPopup(`+${gained}`, gained === POINTS_PERFECT ? '#99e550' : '#fbf236', startPx.x + 10, startPx.y - 6);
+          return 'hit';
+        }
+
+        // Remaining characters beyond end of road segment advance in place
+        this.callbacks.onSfx?.('jump');
+        branch.stepIndex += 1;
+        this.spawnPopup(`+${gained}`, gained === POINTS_PERFECT ? '#99e550' : '#fbf236', startPx.x + 10, startPx.y - 6);
+        if (branch.stepIndex >= branch.word.length) {
+          this.randomizeLetters();
+          this.checkLetters();
+          this.refreshRoadWords();
+        }
         return 'hit';
       }
 
-      this.registerReactionTime();
-      const gained = this.dirty ? POINTS_DIRTY : POINTS_PERFECT;
-      if (!this.dirty) {
-        this.baseScore += POINTS_PERFECT;
-      } else {
-        this.dirty = false;
-        this.baseScore += POINTS_DIRTY;
+      // Allow stepping off-road onto any other visible non-road slot
+      const offSlot = this.letters.find(
+        (s) => s.visible && s.letter === hit && !this.roadBranches.some((b) => b.direction === s.direction),
+      );
+      if (offSlot) {
+        this.activeRoadWalk = null;
+        this.pendingRoadStep = null;
+        this.roadBranches = [];
+        return this.executeSlotMove(offSlot);
       }
 
-      this.callbacks.onSfx?.('jump');
-      const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === matchedSlot.direction)!;
-      this.player.frame = dirMeta.frame;
-      this.player.flipH = dirMeta.flipH;
+      // Otherwise typo/miss
+      return this.registerMiss();
+    }
 
-      const startPx = hexToPixel(this.player.x, this.player.y);
-      this.moveAnim = {
-        direction: matchedSlot.direction,
-        elapsed: 0,
-        duration: MOVE_ANIM_DURATION_SEC,
-        startPixelX: startPx.x,
-        startPixelY: startPx.y,
-      };
+    // 2. Standing at a road start: flip to collapsed branch OR begin walking the expanded branch
+    if (this.roadBranches.length > 0) {
+      const matchedBranch = this.roadBranches.find((b) => b.word[0] === hit);
+      if (matchedBranch) {
+        if (!matchedBranch.expanded) {
+          this.flipRoadBranch(matchedBranch);
+          return 'hit';
+        }
 
-      this.spawnPopup(`+${gained}`, gained === POINTS_PERFECT ? '#99e550' : '#fbf236', startPx.x + 10, startPx.y - 6);
+        const firstStep = matchedBranch.steps[0];
+        const lockedGate = this.gates.find(
+          (g) => !g.unlocked && g.x === firstStep.x && g.y === firstStep.y,
+        );
+        if (lockedGate) {
+          this.openWordSearch(lockedGate, matchedBranch.direction);
+          return 'hit';
+        }
+
+        // Collapse other branches (fade trailing letters if any) and step onto first tile
+        for (const b of this.roadBranches) {
+          if (b !== matchedBranch && b.expanded) {
+            this.fadingRoadLetters.push(...createFadingLetters(b));
+            b.expanded = false;
+          }
+        }
+        this.pendingRoadStep =
+          matchedBranch.word.length > 1
+            ? { branch: matchedBranch, nextStepIndex: 1 }
+            : null;
+        const slot = this.letters.find((s) => s.direction === matchedBranch.direction)!;
+        return this.executeSlotMove(slot);
+      }
+    }
+
+    // 3. Normal map move
+    const matchedSlot = this.getSlotForLetter(hit);
+    if (matchedSlot) {
+      return this.executeSlotMove(matchedSlot);
+    }
+
+    return this.registerMiss();
+  }
+
+  private executeSlotMove(matchedSlot: LetterSlot): 'hit' {
+    const dest = getNeighborCoord(this.player.x, this.player.y, matchedSlot.direction);
+    const lockedGate = this.gates.find((g) => !g.unlocked && g.x === dest.x && g.y === dest.y);
+    if (lockedGate) {
+      this.openWordSearch(lockedGate, matchedSlot.direction);
       return 'hit';
     }
 
-    // Typo / wrong letter
+    this.registerReactionTime();
+    const gained = this.dirty ? POINTS_DIRTY : POINTS_PERFECT;
+    if (!this.dirty) {
+      this.baseScore += POINTS_PERFECT;
+    } else {
+      this.dirty = false;
+      this.baseScore += POINTS_DIRTY;
+    }
+
+    this.callbacks.onSfx?.('jump');
+    const dirMeta = DIRECTION_OFFSETS.find((d) => d.direction === matchedSlot.direction)!;
+    this.player.frame = dirMeta.frame;
+    this.player.flipH = dirMeta.flipH;
+
+    const startPx = hexToPixel(this.player.x, this.player.y);
+    this.moveAnim = {
+      direction: matchedSlot.direction,
+      elapsed: 0,
+      duration: MOVE_ANIM_DURATION_SEC,
+      startPixelX: startPx.x,
+      startPixelY: startPx.y,
+    };
+
+    this.spawnPopup(`+${gained}`, gained === POINTS_PERFECT ? '#99e550' : '#fbf236', startPx.x + 10, startPx.y - 6);
+    return 'hit';
+  }
+
+  private registerMiss(): 'miss' {
     this.dirty = true;
     this.fails += 1;
     this.shakeTime = 0.22;
@@ -592,6 +847,15 @@ export class GameEngine {
         this.popups.splice(i, 1);
       }
     }
+
+    // Fading trailing letters when flipping road directions
+    for (let i = this.fadingRoadLetters.length - 1; i >= 0; i--) {
+      const fl = this.fadingRoadLetters[i];
+      fl.elapsed += dt;
+      if (fl.elapsed >= fl.duration) {
+        this.fadingRoadLetters.splice(i, 1);
+      }
+    }
   }
 
   /**
@@ -645,6 +909,46 @@ export class GameEngine {
 
     this.randomizeLetters();
     this.checkLetters();
+
+    // Continue in-progress road word OR generate fresh road word(s) on arrival
+    const pending = this.pendingRoadStep;
+    this.pendingRoadStep = null;
+    if (pending && pending.nextStepIndex < pending.branch.word.length) {
+      pending.branch.stepIndex = pending.nextStepIndex;
+      pending.branch.expanded = true;
+      this.roadBranches = [pending.branch];
+      this.activeRoadWalk = { branch: pending.branch };
+      this.roadOrigin = { x: this.player.x, y: this.player.y };
+
+      // Sync the active road direction slot to the next expected road character
+      // and keep adjacent non-road letter slots distinct from it
+      const nextChar = pending.branch.word[pending.nextStepIndex];
+      const nextStep = pending.branch.steps[pending.nextStepIndex];
+      const activeDir = getDirectionBetween(this.player, nextStep) ?? pending.branch.direction;
+      const activeSlot = this.letters.find((s) => s.direction === activeDir);
+      if (activeSlot) {
+        activeSlot.letter = nextChar;
+        activeSlot.visible = true;
+      }
+      const pool =
+        this.gameMode === GameMode.LETTERS
+          ? LETTERS
+          : this.gameMode === GameMode.NUMBERS
+            ? NUMBERS
+            : MIXED_SAFE;
+      const used = new Set<string>([nextChar]);
+      for (const slot of this.letters) {
+        if (!slot.visible || slot === activeSlot) continue;
+        if (used.has(slot.letter)) {
+          const rep = pool.find((ch) => !used.has(ch));
+          if (rep) slot.letter = rep;
+        }
+        used.add(slot.letter);
+      }
+    } else {
+      this.refreshRoadWords();
+    }
+
     this.checkShrooms();
     this.checkSnakes();
 

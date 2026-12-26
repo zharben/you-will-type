@@ -212,5 +212,31 @@ export interface GameOverSummary {
   mapId: string;
 }
 
+export interface RoadWordStep {
+  char: string;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface RoadWordBranch {
+  direction: Direction;
+  word: string;
+  expanded: boolean;
+  steps: RoadWordStep[];
+  stepIndex: number;
+}
+
+export interface FadingRoadLetter {
+  char: string;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  elapsed: number;
+  duration: number;
+}
+
 export type SfxName = 'enter' | 'fail' | 'intro' | 'jump' | 'shroom' | 'snake' | 'win';
 export type MusicTrack = 'intro' | 'menu' | 'game' | 'end';

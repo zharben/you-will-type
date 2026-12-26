@@ -273,10 +273,18 @@ export class GameRenderer {
     // 4. Floating keycap letters around the player (hidden during hop, war room, word search, or forest run)
     if (!engine.moveAnim && !engine.atWar && !engine.atWordSearch && !engine.atForestRun && engine.gameIsRunning) {
       const basePx = hexToPixel(engine.player.x, engine.player.y);
+      const roadDirs = new Set(engine.roadBranches.map((b) => b.direction));
       for (const slot of engine.letters) {
         if (!slot.visible) continue;
+        if (roadDirs.has(slot.direction)) continue;
         this.drawLetterSelector(basePx.x + slot.offsetX, basePx.y + slot.offsetY, slot);
       }
+      this.drawRoadWordSteps(engine, timeSec);
+    }
+
+    // 4.5. Fading trailing letters when flipping road directions
+    if (engine.fadingRoadLetters.length > 0) {
+      this.drawFadingRoadLetters(engine);
     }
 
     // 5. Micro-feedback popups (+1000, MISS, SHROOM, MODE UP)
@@ -578,6 +586,88 @@ export class GameRenderer {
     }
 
     ctx.restore();
+  }
+
+  private drawRoadWordSteps(engine: GameEngine, timeSec: number): void {
+    const ctx = this.ctx;
+    const pulse = Math.sin(timeSec * 6) * 0.8;
+
+    for (const branch of engine.roadBranches) {
+      const limit = branch.expanded ? branch.steps.length : branch.stepIndex + 1;
+      for (let i = branch.stepIndex; i < limit; i++) {
+        const step = branch.steps[i];
+        if (!step) continue;
+        const p = hexToPixel(step.x, step.y);
+        const cx = Math.round(p.x + 10 + step.offsetX);
+        const isNext = i === branch.stepIndex;
+        const cy = Math.round(p.y + 8 + step.offsetY + (isNext ? pulse : 0));
+
+        ctx.save();
+        // Crisp keycap badge sitting directly on the road hex
+        const bw = isNext ? 12 : 10;
+        const bh = isNext ? 12 : 10;
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(cx - bw / 2 + 1, cy - bh / 2 + 1, bw, bh);
+
+        if (isNext && branch.expanded) {
+          ctx.fillStyle = '#1b2b3a';
+          ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+          ctx.strokeStyle = '#5fcde4';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        } else if (isNext && !branch.expanded) {
+          // Collapsed "other direction" first letter (clickable/typeable to flip!)
+          ctx.fillStyle = '#2d2436';
+          ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+          ctx.strokeStyle = '#d9a066';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        } else {
+          // Upcoming word step along the road
+          ctx.fillStyle = '#2a2214';
+          ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+          ctx.strokeStyle = '#fbf236';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        }
+
+        ctx.font = isNext ? 'bold 8px "04B_03", monospace' : '7px "04B_03", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isNext
+          ? branch.expanded
+            ? '#ffffff'
+            : '#f5d4a6'
+          : '#fbf236';
+        ctx.fillText(step.char.toUpperCase(), cx, cy + 0.5);
+        ctx.restore();
+      }
+    }
+  }
+
+  private drawFadingRoadLetters(engine: GameEngine): void {
+    const ctx = this.ctx;
+    for (const fl of engine.fadingRoadLetters) {
+      const t = Math.min(1, fl.elapsed / fl.duration);
+      const alpha = Math.max(0, 1 - t);
+      const p = hexToPixel(fl.x, fl.y);
+      const cx = Math.round(p.x + 10 + fl.offsetX);
+      const cy = Math.round(p.y + 8 + fl.offsetY - t * 6);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#2a2214';
+      ctx.fillRect(cx - 5, cy - 5, 10, 10);
+      ctx.strokeStyle = '#fbf236';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - 5, cy - 5, 10, 10);
+      ctx.font = '7px "04B_03", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fbf236';
+      ctx.fillText(fl.char.toUpperCase(), cx, cy + 0.5);
+      ctx.restore();
+    }
   }
 
   private drawLetterSelector(px: number, py: number, slot: LetterSlot): void {

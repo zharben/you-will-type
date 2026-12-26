@@ -24,6 +24,7 @@ import {
   startForestRunState,
   updateForestRun,
 } from '../game/forestRun';
+import { generateRoadToken } from '../game/roadWords';
 import {
   cellKey,
   decodeGodotTileData,
@@ -462,12 +463,17 @@ describe('GameEngine Core Gameplay Loop', () => {
       expect(NUMBERS).toContain(s.letter);
     }
 
-    // 2nd city (7, -7) -> MODE_HARDCODE
+    // 2nd city (7, -7) -> MODE_HARDCODE (road directions use 1st–9th ordinals)
     stepOnto(7, -7);
     expect(engine.gameMode).toBe(GameMode.HARDCODE);
     expect(engine.getCell(7, -7)).toBe(TILE_TRIGGER_EMPTY);
+    const roadDirsAtHardcore = new Set(engine.roadBranches.map((b) => b.direction));
     for (const s of engine.letters) {
-      expect(MIXED_SAFE).toContain(s.letter);
+      if (roadDirsAtHardcore.has(s.direction)) {
+        expect(/^[1-9]$/.test(s.letter)).toBe(true);
+      } else {
+        expect(MIXED_SAFE).toContain(s.letter);
+      }
     }
 
     // 3rd city (11, -4) -> WIN!
@@ -928,5 +934,105 @@ describe('Forest Run Bonus Mini-Game', () => {
     expect(lost).toBe(true);
     expect(state.hp).toBe(0);
     expect(state.status).toBe('lost');
+  });
+});
+
+describe('Road Word Steps', () => {
+  it('generates WORDS_BANK words, 3-6 digit integers, and 1st-9th ordinals by mode', () => {
+    const rng = createDeterministicRng(2026);
+    const bankLower = new Set(WORDS_BANK.map((w) => w.toLowerCase()));
+
+    // Letters mode: valid WORDS_BANK word starting with preferred letter (or fallback if none exists)
+    for (const pref of ['a', 'c', 's', 'w', 'x']) {
+      const token = generateRoadToken(GameMode.LETTERS, pref, new Set(), 6, rng);
+      expect(bankLower.has(token)).toBe(true);
+      expect(token.length).toBeGreaterThanOrEqual(2);
+      if (pref !== 'x') {
+        expect(token[0]).toBe(pref);
+      }
+    }
+
+    // Numbers mode: positive integer with 3 to 6 digits and no leading zero
+    for (let i = 0; i < 40; i++) {
+      const token = generateRoadToken(GameMode.NUMBERS, String(i % 10), new Set(), 6, rng);
+      expect(/^[1-9]\d{2,5}$/.test(token)).toBe(true);
+    }
+
+    // Hybrid mode: ordinals 1st through 9th
+    const validOrdinals = new Set(['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th']);
+    for (let i = 0; i < 40; i++) {
+      const token = generateRoadToken(GameMode.HARDCODE, String((i % 9) + 1), new Set(), 6, rng);
+      expect(validOrdinals.has(token)).toBe(true);
+    }
+  });
+
+  it('expands one road direction and flips with fading letters when choosing the other direction', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(73),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level1');
+    for (const s of engine.snakes) s.removed = true;
+
+    // Find a road cell with at least 2 connected walkable road directions
+    let forkCell: { x: number; y: number } | null = null;
+    for (const rk of engine.roadNetwork.roadCells) {
+      const [rx, ry] = rk.split(',').map(Number);
+      engine.player.x = rx;
+      engine.player.y = ry;
+      engine.randomizeLetters();
+      engine.checkLetters();
+      engine.refreshRoadWords();
+      if (engine.roadBranches.length === 2) {
+        forkCell = { x: rx, y: ry };
+        break;
+      }
+    }
+
+    expect(forkCell).not.toBeNull();
+    expect(engine.roadBranches).toHaveLength(2);
+    const expanded = engine.roadBranches.find((b) => b.expanded)!;
+    const collapsed = engine.roadBranches.find((b) => !b.expanded)!;
+    expect(expanded).toBeDefined();
+    expect(collapsed).toBeDefined();
+    expect(expanded.word.length).toBeGreaterThanOrEqual(2);
+    expect(collapsed.word.length).toBeGreaterThanOrEqual(2);
+
+    // Selecting the other direction's first letter flips the branches and fades trailing letters
+    const prevTrailingCount = expanded.steps.length - 1;
+    expect(engine.handleMoveKey(collapsed.word[0])).toBe('hit');
+    expect(expanded.expanded).toBe(false);
+    expect(collapsed.expanded).toBe(true);
+    expect(engine.fadingRoadLetters).toHaveLength(prevTrailingCount);
+    expect(engine.player.x).toBe(forkCell!.x);
+    expect(engine.player.y).toBe(forkCell!.y);
+
+    // Fading letters clear cleanly once their animation finishes
+    for (let i = 0; i < 8; i++) {
+      engine.update(0.1);
+    }
+    expect(engine.fadingRoadLetters).toHaveLength(0);
+  });
+
+  it('steps through every character of an expanded road word', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(88),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level1');
+    for (const s of engine.snakes) s.removed = true;
+
+    const startBranch = engine.roadBranches.find((b) => b.expanded)!;
+    expect(startBranch).toBeDefined();
+    const word = startBranch.word;
+    expect(word.length).toBeGreaterThanOrEqual(2);
+
+    for (const ch of word) {
+      expect(engine.handleMoveKey(ch)).toBe('hit');
+      engine.flushMoveAnimation();
+    }
+    expect(engine.fails).toBe(0);
   });
 });
