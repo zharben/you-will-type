@@ -1,6 +1,7 @@
 import './style.css';
 import { AudioManager } from './game/audio';
 import { MODE_LABELS } from './game/constants';
+import { drawPixelCrown, getCrownName } from './game/crownRenderer';
 import { GameEngine } from './game/engine';
 import { renderForestRunScene } from './game/forestRunRenderer';
 import { getTopNineScores, saveHighScore } from './game/highScores';
@@ -191,9 +192,10 @@ class YouWillTypeApp {
   private hudBounceCards = Array.from(document.querySelectorAll<HTMLElement>('[data-hud-bounce]'));
 
   private trophyBar = document.getElementById('trophy-bar')!;
+  private trophyCrownWrap = document.getElementById('trophy-crown-wrap')!;
+  private trophyCrownCanvas = document.getElementById('trophy-crown-canvas') as HTMLCanvasElement;
+  private trophyCrownName = document.getElementById('trophy-crown-name')!;
   private trophyIcons = document.getElementById('trophy-icons')!;
-  private trophyCount = document.getElementById('trophy-count')!;
-  private trophyCrownBadge = document.getElementById('trophy-crown-badge')!;
   private renderedTrophies = -1;
 
   private vkbDock = document.getElementById('virtual-keyboard-dock')!;
@@ -653,7 +655,7 @@ class YouWillTypeApp {
       this.cityPips[i].classList.toggle('visited', snap.triggers[i].visited);
     }
 
-    // Update bottom-of-screen Snake Trophy bar
+    // Update top-of-screen Snake Trophy / Crown bar
     if (snap.snakeTrophies <= 0) {
       this.trophyBar.classList.add('hidden');
       this.renderedTrophies = 0;
@@ -661,22 +663,29 @@ class YouWillTypeApp {
       this.trophyBar.classList.remove('hidden');
       if (this.renderedTrophies !== snap.snakeTrophies) {
         this.renderedTrophies = snap.snakeTrophies;
+        const remainder = snap.snakeTrophies % 3;
+
+        if (snap.crownTier > 0) {
+          this.trophyCrownWrap.classList.remove('hidden');
+          this.trophyCrownName.textContent = getCrownName(snap.crownTier);
+          const cctx = this.trophyCrownCanvas.getContext('2d');
+          if (cctx) {
+            cctx.clearRect(0, 0, this.trophyCrownCanvas.width, this.trophyCrownCanvas.height);
+            cctx.imageSmoothingEnabled = false;
+            const iconScale = Math.max(0.95, 1.35 - Math.min(snap.crownTier - 1, 3) * 0.12);
+            drawPixelCrown(cctx, 16, 22, snap.crownTier, iconScale, performance.now() / 1000);
+          }
+        } else {
+          this.trophyCrownWrap.classList.add('hidden');
+        }
+
+        // Show only snakes toward the next crown; when a crown is earned (multiple of 3), snakes disappear!
         this.trophyIcons.innerHTML = '';
-        const shown = Math.min(snap.snakeTrophies, 12);
-        for (let i = 0; i < shown; i++) {
+        for (let i = 0; i < remainder; i++) {
           const icon = document.createElement('span');
           icon.className = 'sprite-unit unit-snake trophy-snake-icon';
-          icon.title = `Snake Trophy #${i + 1}`;
+          icon.title = `Snake Trophy ${i + 1} / 3 toward next crown`;
           this.trophyIcons.appendChild(icon);
-        }
-        this.trophyCount.textContent = String(snap.snakeTrophies);
-        if (snap.crownTier > 0) {
-          this.trophyCrownBadge.classList.remove('hidden');
-          const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
-          const tierLabel = roman[snap.crownTier - 1] ?? String(snap.crownTier);
-          this.trophyCrownBadge.textContent = `CROWN ${tierLabel}`;
-        } else {
-          this.trophyCrownBadge.classList.add('hidden');
         }
       }
     }

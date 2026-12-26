@@ -519,30 +519,42 @@ body {
   }
 }
 
-/* Snake Trophy Bar (bottom of gameplay screen) */
+/* Snake Trophy / Crown Display (inside top bar) */
 .trophy-bar {
-  flex: 0 0 auto;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 2px 8px;
   background: #241724;
-  border-top: 2px solid #6b4b2a;
-  flex-wrap: wrap;
+  border: 2px solid #8a6635;
 }
 
-.trophy-label {
+.trophy-crown-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.trophy-crown-canvas {
+  display: block;
+  width: 28px;
+  height: 21px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.trophy-crown-name {
   font-size: 11px;
   color: var(--border-gold);
   letter-spacing: 0.05em;
+  text-shadow: 1px 1px 0 #000;
+  white-space: nowrap;
 }
 
 .trophy-icons {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
 }
 
 .trophy-snake-icon {
@@ -552,21 +564,7 @@ body {
   border: 1px solid #fbf236;
   background-color: #36291a;
   box-shadow: 0 0 0 1px #000;
-  transform: scale(1.1);
-}
-
-.trophy-count {
-  font-size: 12px;
-  color: var(--text-white);
-  text-shadow: 1px 1px 0 #000;
-}
-
-.trophy-crown-badge {
-  background: #473210;
-  border-color: var(--border-gold);
-  color: var(--border-gold);
-  font-size: 11px;
-  padding: 2px 7px;
+  transform: scale(1.05);
 }
 
 /* Main Stage Wrap */

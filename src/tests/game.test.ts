@@ -18,6 +18,7 @@ import {
   TILE_TRIGGER_EMPTY,
   WORDS_BANK,
 } from '../game/constants';
+import { getCrownName } from '../game/crownRenderer';
 import { GameEngine } from '../game/engine';
 import {
   getForestSpeedMultiplier,
@@ -751,6 +752,7 @@ describe('War Room Combat', () => {
     defeatSnakeAt(2);
     expect(engine.snakeTrophies).toBe(3);
     expect(engine.crownTier).toBe(1);
+    expect(getCrownName(engine.crownTier)).toBe('GOLD CIRCLET');
 
     // Carrying progress across islands upgrades crown further at 6 snakes
     engine.startNewGame('level2', true);
@@ -772,6 +774,9 @@ describe('War Room Combat', () => {
 
     expect(engine.snakeTrophies).toBe(6);
     expect(engine.crownTier).toBe(2);
+    expect(getCrownName(engine.crownTier)).toBe('JEWELED CROWN');
+    expect(getCrownName(3)).toBe('ROYAL CROWN');
+    expect(getCrownName(4)).toBe('IMPERIAL CROWN');
 
     // Fresh run resets trophies and crown
     engine.startNewGame('level1', false);

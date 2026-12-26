@@ -23,6 +23,7 @@ import {
   TILE_TRIGGER,
   TILE_TRIGGER_EMPTY,
 } from './constants';
+import { getCrownName } from './crownRenderer';
 import {
   cellKey,
   decodeGodotTileData,
@@ -1139,7 +1140,7 @@ export class GameEngine {
       if (newCrown > prevCrown) {
         const ppx = hexToPixel(this.player.x, this.player.y);
         this.spawnPopup(
-          newCrown === 1 ? 'CROWN EARNED!' : `CROWN TIER ${newCrown}!`,
+          `${getCrownName(newCrown)}!`,
           '#fbf236',
           ppx.x + 10,
           ppx.y - 18,

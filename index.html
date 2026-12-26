@@ -27,6 +27,14 @@
             </div>
             <span id="map-badge" class="pill pill-map">ISLAND I</span>
           </div>
+          <!-- Snake Trophy / Crown Display (top of screen; snakes vanish and are replaced when a crown is earned) -->
+          <div id="trophy-bar" class="trophy-bar hidden" aria-label="Snake trophies and crown">
+            <div id="trophy-crown-wrap" class="trophy-crown-wrap hidden">
+              <canvas id="trophy-crown-canvas" class="trophy-crown-canvas" width="32" height="24"></canvas>
+              <span id="trophy-crown-name" class="trophy-crown-name"></span>
+            </div>
+            <div id="trophy-icons" class="trophy-icons"></div>
+          </div>
         </div>
         <div class="top-bar-right">
           <button id="btn-toggle-kb" class="util-btn" type="button" title="Toggle On-Screen Keyboard">
@@ -384,14 +392,6 @@
             <span id="hud-fails-val" class="hud-val hud-val-lg">0</span>
           </div>
         </div>
-      </section>
-
-      <!-- Snake Trophy Bar (earned by defeating snakes; crowns at multiples of 3) -->
-      <section id="trophy-bar" class="trophy-bar hidden" aria-label="Snake trophies">
-        <span class="trophy-label">SNAKES:</span>
-        <div id="trophy-icons" class="trophy-icons"></div>
-        <span id="trophy-count" class="trophy-count">0</span>
-        <span id="trophy-crown-badge" class="pill pill-mode trophy-crown-badge hidden"></span>
       </section>
 
       <!-- Responsive 10"-Tablet-Optimized On-Screen Keyboard Dock -->

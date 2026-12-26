@@ -1,3 +1,14 @@
+export function getCrownName(crownTier: number): string {
+  if (crownTier <= 0) return '';
+  if (crownTier === 1) return 'GOLD CIRCLET';
+  if (crownTier === 2) return 'JEWELED CROWN';
+  if (crownTier === 3) return 'ROYAL CROWN';
+  if (crownTier === 4) return 'IMPERIAL CROWN';
+  const roman = ['V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  const suffix = roman[crownTier - 5] ?? String(crownTier);
+  return `SOVEREIGN CROWN ${suffix}`;
+}
+
 /**
  * Draws a progressively larger, more elaborate pixel-art crown centered above a character's head.
  * - tier 0: no crown
