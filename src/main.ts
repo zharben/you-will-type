@@ -854,7 +854,7 @@ class YouWillTypeApp {
       this.forestHp.appendChild(h);
     }
 
-    this.forestProgressBadge.textContent = `JUMPED ${state.jumpedCount} / ${state.targetJumps}`;
+    this.forestProgressBadge.textContent = `CLEARED ${state.jumpedCount} / ${state.targetJumps}`;
     this.forestMessage.textContent = state.message;
     this.forestMessage.className = 'forest-message';
     if (state.status === 'won') {

@@ -3,7 +3,10 @@ import {
   FOREST_TARGET_JUMPS,
   LETTERS,
 } from './constants';
-import type { ForestFlamingLetter, ForestRunState } from './types';
+import type {
+  ForestFlamingLetter,
+  ForestRunState,
+} from './types';
 
 export const FOREST_W = 480;
 export const FOREST_H = 220;
@@ -13,9 +16,12 @@ export const FOREST_PLAYER_X = 96;
 const BASE_SCROLL_SPEED = 115;
 const BASE_LETTER_SPEED = 138;
 const SPEED_PER_JUMP = 7;
-const JUMP_DURATION_SEC = 0.48;
+const LEAP_DURATION_SEC = 0.42;
 const HIT_FLASH_SEC = 0.45;
 const COLLISION_X = FOREST_PLAYER_X + 12;
+
+const SMOKE_COLORS = ['#ffffff', '#e8ecf0', '#c7cdd6', '#9ea6b2', '#7d8592'] as const;
+const EMBER_COLORS = ['#fff176', '#f57f17', '#ff5722'] as const;
 
 export type ForestUpdateEvent = 'none' | 'hit' | 'lost';
 export type ForestKeyEvent = 'ignored' | 'jump' | 'miss' | 'won';
@@ -33,10 +39,52 @@ export function createIdleForestRunState(): ForestRunState {
     playerJumpProgress: 0,
     hitFlashTimer: 0,
     letters: [],
+    smokeParticles: [],
     spawnCooldown: 0,
     message: '',
     nextLetterId: 1,
   };
+}
+
+function spawnSmokeBurst(
+  state: ForestRunState,
+  originX: number,
+  originY: number,
+  rng: () => number,
+): void {
+  // Billowing grey/white smoke puffs
+  for (let i = 0; i < 14; i++) {
+    const angle = rng() * Math.PI * 2;
+    const speed = 18 + rng() * 56;
+    const radius = 5 + rng() * 6;
+    state.smokeParticles.push({
+      x: originX + (rng() - 0.5) * 18,
+      y: originY + (rng() - 0.5) * 26,
+      vx: Math.cos(angle) * speed - 42, // drift slightly left with forest wind
+      vy: Math.sin(angle) * speed * 0.7 - 28 - rng() * 22,
+      radius,
+      maxRadius: radius * (1.8 + rng() * 0.6),
+      life: 0,
+      maxLife: 0.55 + rng() * 0.45,
+      color: SMOKE_COLORS[i % SMOKE_COLORS.length],
+    });
+  }
+  // A few fading orange ember sparks from the extinguished flame
+  for (let i = 0; i < 5; i++) {
+    const angle = -Math.PI * 0.15 - rng() * Math.PI * 0.7;
+    const speed = 45 + rng() * 65;
+    state.smokeParticles.push({
+      x: originX + (rng() - 0.5) * 14,
+      y: originY + (rng() - 0.5) * 18,
+      vx: Math.cos(angle) * speed - 35,
+      vy: Math.sin(angle) * speed - 15,
+      radius: 2.5,
+      maxRadius: 2.5,
+      life: 0,
+      maxLife: 0.35 + rng() * 0.25,
+      color: EMBER_COLORS[i % EMBER_COLORS.length],
+    });
+  }
 }
 
 function spawnFlamingLetter(state: ForestRunState, rng: () => number): ForestFlamingLetter {
@@ -67,8 +115,9 @@ export function startForestRunState(rng: () => number = Math.random): ForestRunS
     playerJumpProgress: 0,
     hitFlashTimer: 0,
     letters: [],
+    smokeParticles: [],
     spawnCooldown: 1.55,
-    message: 'TYPE THE FLAMING LETTER TO JUMP!',
+    message: 'TYPE THE FLAMING LETTER TO PUFF IT!',
     nextLetterId: 1,
   };
   spawnFlamingLetter(state, rng);
@@ -97,11 +146,26 @@ export function updateForestRun(
   }
 
   if (state.playerJumpProgress > 0) {
-    state.playerJumpProgress += dt / JUMP_DURATION_SEC;
+    state.playerJumpProgress += dt / LEAP_DURATION_SEC;
     if (state.playerJumpProgress >= 1) {
       state.playerJumpProgress = 0;
     }
   }
+
+  // Update billowing smoke puffs
+  for (const p of state.smokeParticles) {
+    p.life += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 0.96;
+    p.vy -= 12 * dt; // gentle upward drift
+    const t = Math.min(1, p.life / p.maxLife);
+    p.radius = p.radius + (p.maxRadius - p.radius) * Math.min(1, dt * 4);
+    if (t > 0.7 && p.maxRadius <= 3) {
+      p.radius = Math.max(0.5, p.radius - dt * 2);
+    }
+  }
+  state.smokeParticles = state.smokeParticles.filter((p) => p.life < p.maxLife);
 
   let event: ForestUpdateEvent = 'none';
 
@@ -125,8 +189,8 @@ export function updateForestRun(
     }
   }
 
-  // Cull letters well past the left edge
-  state.letters = state.letters.filter((l) => l.x > -48);
+  // Cull puffed letters immediately and old letters past the left edge
+  state.letters = state.letters.filter((l) => l.state !== 'puffed' && l.x > -48);
 
   if (state.status !== 'playing') {
     return event;
@@ -152,6 +216,7 @@ export function updateForestRun(
 export function handleForestRunKeyInput(
   state: ForestRunState,
   rawKey: string,
+  rng: () => number = Math.random,
 ): ForestKeyEvent {
   if (!state.active || state.status !== 'playing') {
     return 'ignored';
@@ -170,7 +235,8 @@ export function handleForestRunKeyInput(
   }
 
   if (target.char === ch) {
-    target.state = 'jumped';
+    target.state = 'puffed';
+    spawnSmokeBurst(state, target.x, FOREST_GROUND_Y - 22, rng);
     state.jumpedCount += 1;
     state.playerJumpProgress = 0.001;
 
@@ -180,7 +246,7 @@ export function handleForestRunKeyInput(
       return 'won';
     }
 
-    state.message = `JUMP! ${state.jumpedCount} / ${state.targetJumps}`;
+    state.message = `PUFF! ${state.jumpedCount} / ${state.targetJumps}`;
     return 'jump';
   }
 

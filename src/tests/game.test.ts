@@ -880,7 +880,7 @@ describe('Forest Run Bonus Mini-Game', () => {
     expect(engine.forestRun.hp).toBe(3);
     expect(engine.forestRun.targetJumps).toBe(10);
 
-    // Jump over 10 flaming letters by typing each approaching letter
+    // Puff away 10 flaming letters by typing each approaching letter
     let jumps = 0;
     let ticks = 0;
     while (jumps < 10 && ticks < 400) {
@@ -888,6 +888,8 @@ describe('Forest Run Bonus Mini-Game', () => {
       if (approaching) {
         const res = engine.handleForestRunKey(approaching.char);
         expect(res === 'jump' || res === 'won').toBe(true);
+        expect(approaching.state).toBe('puffed');
+        expect(engine.forestRun.smokeParticles.length).toBeGreaterThan(0);
         jumps++;
       } else {
         engine.update(0.1);

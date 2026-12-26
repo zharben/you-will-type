@@ -707,7 +707,7 @@ export class GameEngine {
     if (!this.atForestRun || !this.forestRun.active) {
       return 'ignored';
     }
-    const ev = handleForestRunKeyInput(this.forestRun, rawKey);
+    const ev = handleForestRunKeyInput(this.forestRun, rawKey, this.rng);
     if (ev === 'jump') {
       this.callbacks.onSfx?.('jump');
     } else if (ev === 'miss') {

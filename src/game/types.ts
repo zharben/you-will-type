@@ -113,8 +113,20 @@ export interface ForestFlamingLetter {
   char: string;
   x: number;
   speed: number;
-  state: 'approaching' | 'jumped' | 'hit';
+  state: 'approaching' | 'puffed' | 'hit';
   flamePhase: number;
+}
+
+export interface ForestSmokeParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
 }
 
 export interface ForestRunState {
@@ -129,6 +141,7 @@ export interface ForestRunState {
   playerJumpProgress: number;
   hitFlashTimer: number;
   letters: ForestFlamingLetter[];
+  smokeParticles: ForestSmokeParticle[];
   spawnCooldown: number;
   message: string;
   nextLetterId: number;

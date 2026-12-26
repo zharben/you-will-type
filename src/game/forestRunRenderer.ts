@@ -141,22 +141,38 @@ export function renderForestRunScene(
     ctx.fillRect(gx + 2, FOREST_GROUND_Y + 24, 6, 3);
   }
 
-  // 5. Flaming letters rushing from the right
+  // 5. Flaming letters rushing from the right (hide puffed letters instantly)
   for (const letter of state.letters) {
+    if (letter.state === 'puffed') continue;
     drawFlamingLetter(ctx, letter);
   }
 
-  // 6. Player character (running + jumping!)
-  const jumpArc =
-    state.playerJumpProgress > 0
-      ? Math.sin(state.playerJumpProgress * Math.PI) * 68
-      : 0;
-  const runBob = state.playerJumpProgress > 0 ? 0 : Math.sin(state.playerRunPhase * Math.PI * 2) * 3;
-  const px = FOREST_PLAYER_X;
-  const py = FOREST_GROUND_Y - 38 - jumpArc + runBob;
+  // 5.5. Back half of smoke puffs behind the leaping player
+  for (let i = 0; i < state.smokeParticles.length; i += 2) {
+    drawSmokeParticle(ctx, state.smokeParticles[i]);
+  }
 
-  // Ground shadow shrinks smoothly while airborne
-  const shadowScale = Math.max(0.45, 1 - jumpArc / 95);
+  // 6. Player character (running + forward leap through the smoke!)
+  const leapArc =
+    state.playerJumpProgress > 0
+      ? Math.sin(state.playerJumpProgress * Math.PI)
+      : 0;
+  const leapForward = leapArc * 28;
+  const leapLift = leapArc * 22;
+  const runBob = state.playerJumpProgress > 0 ? 0 : Math.sin(state.playerRunPhase * Math.PI * 2) * 3;
+  const px = FOREST_PLAYER_X + leapForward;
+  const py = FOREST_GROUND_Y - 38 - leapLift + runBob;
+
+  // Motion speed lines while leaping through the smoke
+  if (state.playerJumpProgress > 0) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.fillRect(Math.round(px - 18), Math.round(py + 12), 14, 2);
+    ctx.fillRect(Math.round(px - 24), Math.round(py + 22), 18, 2);
+    ctx.fillRect(Math.round(px - 12), Math.round(py + 30), 10, 2);
+  }
+
+  // Ground shadow follows the forward leap
+  const shadowScale = Math.max(0.65, 1 - leapLift / 80);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
   ctx.beginPath();
   ctx.ellipse(px + 20, FOREST_GROUND_Y + 2, 16 * shadowScale, 5 * shadowScale, 0, 0, Math.PI * 2);
@@ -189,6 +205,11 @@ export function renderForestRunScene(
   }
   ctx.restore();
 
+  // 6.5. Front half of smoke puffs billowing around the player as they leap through!
+  for (let i = 1; i < state.smokeParticles.length; i += 2) {
+    drawSmokeParticle(ctx, state.smokeParticles[i]);
+  }
+
   // 7. Damage flash when burned by a flaming letter
   if (state.hitFlashTimer > 0) {
     const a = Math.min(0.45, state.hitFlashTimer * 0.9);
@@ -197,12 +218,27 @@ export function renderForestRunScene(
   }
 }
 
+function drawSmokeParticle(
+  ctx: CanvasRenderingContext2D,
+  p: { x: number; y: number; radius: number; life: number; maxLife: number; color: string },
+): void {
+  const t = Math.min(1, p.life / p.maxLife);
+  const alpha = Math.max(0, 1 - t * t);
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.fillStyle = p.color;
+  ctx.beginPath();
+  ctx.arc(Math.round(p.x), Math.round(p.y), Math.max(1, p.radius), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawFlamingLetter(ctx: CanvasRenderingContext2D, letter: ForestFlamingLetter): void {
   const x = Math.round(letter.x);
   const baseY = FOREST_GROUND_Y + 2;
   const f1 = Math.sin(letter.flamePhase) * 4;
   const f2 = Math.cos(letter.flamePhase * 1.4) * 5;
-  const alpha = letter.state === 'jumped' ? 0.5 : letter.state === 'hit' ? 0.35 : 1;
+  const alpha = letter.state === 'hit' ? 0.35 : 1;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -244,7 +280,7 @@ function drawFlamingLetter(ctx: CanvasRenderingContext2D, letter: ForestFlamingL
   // High-contrast letter badge right inside the flame so the glyph is unmistakable
   ctx.fillStyle = '#1b1420';
   ctx.fillRect(x - 11, baseY - 32, 22, 22);
-  ctx.strokeStyle = letter.state === 'jumped' ? '#99e550' : '#fbf236';
+  ctx.strokeStyle = '#fbf236';
   ctx.lineWidth = 2;
   ctx.strokeRect(x - 11, baseY - 32, 22, 22);
 
@@ -253,7 +289,7 @@ function drawFlamingLetter(ctx: CanvasRenderingContext2D, letter: ForestFlamingL
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#000000';
   ctx.fillText(letter.char, x + 1, baseY - 20);
-  ctx.fillStyle = letter.state === 'jumped' ? '#b7ff70' : '#ffffff';
+  ctx.fillStyle = '#ffffff';
   ctx.fillText(letter.char, x, baseY - 21);
 
   ctx.restore();
