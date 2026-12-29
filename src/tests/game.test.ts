@@ -790,6 +790,53 @@ describe('War Room Combat', () => {
     expect(engine.snakeTrophies).toBe(0);
     expect(engine.crownTier).toBe(0);
   });
+
+  it('preserves all player achievements when advancing to the next island', () => {
+    const engine = new GameEngine({
+      rng: createDeterministicRng(71),
+      nowMs: () => 1000,
+      snakesMoveOnTypo: false,
+    });
+    engine.startNewGame('level1');
+    engine.baseScore = 6000;
+    engine.shrooms = 7;
+    engine.fails = 1;
+    engine.snakeTrophies = 3;
+    engine.playerColorTier = 2;
+    engine.timeLast = 240;
+    engine.timeHi = 180;
+    engine.timers = [300, 240, 180];
+
+    const scoreBefore = engine.calculateScore();
+
+    // Advance to next island with preserveProgress = true
+    engine.startNewGame('level2', true);
+    expect(engine.currentMap.id).toBe('level2');
+    expect(engine.baseScore).toBe(6000);
+    expect(engine.shrooms).toBe(7);
+    expect(engine.fails).toBe(1);
+    expect(engine.snakeTrophies).toBe(3);
+    expect(engine.crownTier).toBe(1);
+    expect(engine.playerColorTier).toBe(2);
+    expect(engine.timeLast).toBe(240);
+    expect(engine.timeHi).toBe(180);
+    expect(engine.timers).toEqual([300, 240, 180]);
+    expect(engine.calculateScore()).toBe(scoreBefore);
+
+    // Island-local mode resets cleanly for the new island
+    expect(engine.gameMode).toBe(GameMode.LETTERS);
+
+    // Starting a brand-new game resets everything
+    engine.startNewGame('level1', false);
+    expect(engine.baseScore).toBe(0);
+    expect(engine.shrooms).toBe(0);
+    expect(engine.fails).toBe(0);
+    expect(engine.snakeTrophies).toBe(0);
+    expect(engine.crownTier).toBe(0);
+    expect(engine.playerColorTier).toBe(0);
+    expect(engine.timeHi).toBe(9999);
+    expect(engine.timers).toEqual([]);
+  });
 });
 
 describe('High Scores Persistence', () => {

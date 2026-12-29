@@ -212,7 +212,7 @@ export class GameEngine {
     }));
   }
 
-  public startNewGame(mapId?: string, preserveColor = false): void {
+  public startNewGame(mapId?: string, preserveProgress = false): void {
     const mapMeta =
       PLAYABLE_MAPS.find((m) => m.id === mapId) ??
       this.currentMap ??
@@ -226,9 +226,17 @@ export class GameEngine {
     this.gates = [];
     this.popups = [];
 
-    this.baseScore = 0;
-    this.shrooms = 0;
-    this.fails = 0;
+    if (!preserveProgress) {
+      this.baseScore = 0;
+      this.shrooms = 0;
+      this.fails = 0;
+      this.lastForestShroomMilestone = 0;
+      this.playerColorTier = 0;
+      this.snakeTrophies = 0;
+      this.timeLast = 0;
+      this.timeHi = 9999;
+      this.timers = [];
+    }
     this.dirty = false;
 
     this.gameMode = GameMode.LETTERS;
@@ -239,19 +247,10 @@ export class GameEngine {
     this.wordSearch = createIdleWordSearchState();
     this.atForestRun = false;
     this.forestRun = createIdleForestRunState();
-    this.lastForestShroomMilestone = 0;
-    if (!preserveColor) {
-      this.playerColorTier = 0;
-      this.snakeTrophies = 0;
-    }
     this.pendingGateDirection = null;
     this.moveAnim = null;
     this.finishedSummary = null;
     this.shakeTime = 0;
-
-    this.timeLast = 0;
-    this.timeHi = 9999;
-    this.timers = [];
 
     this.player = this.createPlayerEntity(mapMeta.startX, mapMeta.startY);
     this.letters = this.createLetterSlots();
